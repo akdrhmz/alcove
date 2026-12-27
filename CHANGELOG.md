@@ -1,6 +1,12 @@
 # Alcove — Sürüm Notları
 
-Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
+Alcove’un yayımlanan sürümlerindeki değişiklikler.
+
+## v0.1.52 — Yedek geri yükleme
+
+- Sistem kurulum betiği yedek geri yükleme için Restic paketini kurmayı dener. `--no-restic` bu adımı atlar.
+- Depodaki Dockerfile ile derlenen imaj Restic içerir. Backrest ve VNC ayrı kurulur.
+- [Kurulum](docs/INSTALL.md) ve [yedekleme](docs/BACKUP.md) rehberleri güncellendi.
 
 ## v0.1.51 — 26 Aralık 2026 — İlk halka açık ön sürüm
 

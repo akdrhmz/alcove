@@ -12,6 +12,10 @@ Linux `amd64`, `arm64` (Raspberry Pi 4/5) ve `armv7` (Raspberry Pi 3). Docker ve
 
 Hayır. Docker/Podman yoksa konteyner yönetimi, mağaza kurulumları ve Docker Studio devre dışı kalır; diğer bölümler kullanılabilir. Sistem modundaki kurulum betiği Docker yoksa dağıtımın paket yöneticisiyle Docker Engine + Compose v2 kurmayı dener (`--no-docker` ile atlanır).
 
+## Geri yükleme veya uzak masaüstü için ne gerekir?
+
+Geri yükleme için Restic ve erişilebilir bir yedek deposu gerekir. Backrest isteğe bağlıdır. Uzak masaüstü için bağlandığınız cihazda çalışan bir VNC sunucusu gerekir. [Bağımlılıkların listesi](INSTALL.md#özelliklere-göre-bağımlılıklar).
+
 ## Ücretsiz mi? Lisansı ne?
 
 Evet. Alcove [AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.html) ile lisanslanmıştır; kaynak kodu açıktır. Değiştirilmiş bir sürümü ağ üzerinden sunarsanız kaynak kodunu aynı lisansla paylaşmanız gerekir.

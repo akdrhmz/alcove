@@ -1,14 +1,14 @@
 # Kurulum
 
-Alcove tek bir Go ikilisidir. `install.sh` aynı sürüm etiketindeki ikiliyi indirir, SHA-256 özetini ve ikili sürümünü kontrol eder, systemd servisini yazar ve gerekliyse Docker'ı kurar. rclone ve Trivy kurulumu da doğrulamaya bağlıdır.
+Alcove tek bir Go ikilisidir. `install.sh` aynı sürüm etiketindeki ikiliyi indirir. SHA-256 özetini ve sürümünü doğrular, ardından systemd servisini oluşturur. Hazır ikiliyi kurmak için Go, Node.js veya test dosyaları gerekmez.
 
 ## Hızlı kurulum (sistem modu)
 
 ```bash
-curl -fsSL https://kadirhamza.com/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/v0.1.52/install.sh | bash
 ```
 
-Betiği önce incelemek için `curl -fsSL https://kadirhamza.com/install.sh -o install.sh` ile indirip `less install.sh` ile açabilirsiniz. Docker kurulumunu atlamak için `bash install.sh --no-docker` kullanın.
+Betiği çalıştırmadan önce incelemek için aynı komutta `| bash` yerine `-o install.sh` kullanın. Sistem modu root veya `sudo` ister. Debian/Ubuntu'da `curl` veya TLS sertifikaları eksikse `sudo apt-get update && sudo apt-get install curl ca-certificates` çalıştırın.
 
 Kurulum sonunda adres **yalnız `127.0.0.1`** üzerinde dinlenir: `http://127.0.0.1:8080`. Başka cihazdan erişim için TLS'li ters vekil (Nginx Proxy Manager, Caddy, Angie) kullanın; portu doğrudan dış ağa bağlamayın.
 
@@ -19,11 +19,20 @@ Kurulum sonunda adres **yalnız `127.0.0.1`** üzerinde dinlenir: `http://127.0.
 | Bayrak | Etki |
 |---|---|
 | `--build` | Kaynak dizininden derler; Go 1.26.12+ gerekir (`go.mod` daha eski araca izin vermez). |
-| `--user` | Root'suz kurulum: ikili `~/.local/bin`, veri `~/.local/share/alcove`, servis `systemd --user`. Docker kurulmaz, yalnız soket erişimi kontrol edilir. |
+| `--user` | Root'suz kurulum: ikili `~/.local/bin`, veri `~/.local/share/alcove`, servis `systemd --user`. Docker ve Restic sistem paketleri kurulmaz. |
 | `--port PORT` | Dinleme portu (varsayılan 8080). |
 | `--no-docker` | Docker/Compose kurulumunu atlar. |
 | `--no-rclone` | rclone kurulumunu atlar. |
 | `--no-trivy` | Trivy güvenlik tarayıcısı kurulumunu atlar. |
+| `--no-restic` | Restic paket kurulumunu atlar. Mevcut Restic'i kaldırmaz. |
+
+## Özelliklere göre bağımlılıklar
+
+- **Konteynerler ve mağaza:** Docker Engine ve Compose v2. `--no-docker` ile bu kurulum adımını atlayabilirsiniz.
+- **Bulut dosyaları ve WebDAV:** rclone. Google Drive gibi OAuth sağlayıcılarını ayrıca bağlayın ve hesabınızla yetki verin.
+- **Güvenlik taramaları:** Trivy. Trivy yoksa taramalar çalışmaz, Alcove çalışır.
+- **Restic deposunu listeleme ve dosya geri yükleme:** Restic ve Alcove servisinden erişilebilen bir yedek deposu. Sistem modu Restic'i dağıtım deposundan kurmayı dener. `--user` modunda veya paket kurulamazsa Restic'i ayrıca kurun. Özel bir konumdaysa serviste `ALCOVE_RESTIC_BIN` ile mutlak yolunu belirtin. [Yedekleme rehberi](BACKUP.md).
+- **Backrest ve VNC ayrı kurulur:** Backrest, isteğe bağlı bir yedekleme servisidir. VNC için bağlanacağınız cihazda çalışan bir VNC sunucusu gerekir. Alcove bu servisleri kurmaz. Yerel VNC sunucusu algılanmadığında Uzak Masaüstü ekranında VNC kurulum rehberi görünür. Xvfb ve x11vnc, Alcove'un zorunlu bağımlılığı değildir.
 
 ## Docker kurulumu (otomatik)
 
@@ -31,7 +40,7 @@ Sistem modunda Docker yoksa `install.sh` dağıtımın paket yöneticisini algı
 
 | Dağıtım | Paket yöneticisi | Kurulan paketler |
 |---|---|---|
-| Debian / Ubuntu / Raspberry Pi OS | `apt-get` | `docker.io`, `docker-compose-v2` (yoksa `docker-compose-plugin`) |
+| Debian / Ubuntu / Raspberry Pi OS | `apt-get` | `docker.io`; sırasıyla `docker-compose-v2`, `docker-compose-plugin` veya `docker-compose` |
 | Fedora / RHEL türevi | `dnf` | `moby-engine`, `docker-compose` |
 | Arch | `pacman` | `docker`, `docker-compose` |
 | openSUSE | `zypper` | `docker`, `docker-compose` |
@@ -41,7 +50,7 @@ Ardından `docker.service` etkinleştirilir ve kurulumu yapan kullanıcı (`SUDO
 
 ## rclone ve Trivy
 
-- **rclone**: `v1.76.1` resmî arşivi indirilir; `SHA256SUMS` dosyasının özeti ikiliye sabitlidir, arşiv özeti bu dosyayla karşılaştırılır. Uyuşmazlıkta kurulum yapılmaz.
+- **rclone**: `v1.76.1` resmî arşivinin SHA-256 özeti doğrulanır. Arşivi açmak için `unzip` veya `python3` gerekir. Uyuşmazlıkta arşiv kurulmaz.
 - **Trivy**: `0.77.0` GitHub Releases'ten indirilir; sağlama dosyasının SHA-256'sı sabitlidir. Trivy ikilisi dosya kökünden (`ALCOVE_FILES_ROOT`) çalıştırılmaz; farklı bir yere kurduysanız `ALCOVE_TRIVY_BIN` ile belirtin.
 
 ## Dosya konumları
@@ -57,13 +66,14 @@ Ardından `docker.service` etkinleştirilir ve kurulumu yapan kullanıcı (`SUDO
 
 ## Docker Compose ile kurulum
 
-Depodaki `docker-compose.yml` imajı derler ve yalnız `127.0.0.1:8080` portunu açar; konteyner kök olmayan kullanıcıyla çalışır. `ALCOVE_UID`, `ALCOVE_GID`, `DOCKER_GID` değerlerini ana makineye göre verin (`stat -c %g /var/run/docker.sock`).
+Depodaki `docker-compose.yml` imajı derler ve yalnız `127.0.0.1:8080` portunu açar. Konteyner root olmayan kullanıcıyla çalışır. `ALCOVE_UID`, `ALCOVE_GID`, `DOCKER_GID` değerlerini ana makineye göre verin (`stat -c %g /var/run/docker.sock`). İmaj Restic içerir. Yerel yedek deponuz ve geri yükleme klasörünüz, konteyner içinden uygun izinlerle erişilebilir olmalıdır.
 
 ## Etkinleştirme ve doğrulama
 
 ```bash
 systemctl status alcove            # --user modu: systemctl --user status alcove
-curl -fsS http://127.0.0.1:8080/healthz
+curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8080/healthz
+restic version                     # yedek geri yükleme kullanacaksanız
 journalctl -u alcove -n 50 --no-pager
 ```
 

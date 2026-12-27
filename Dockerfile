@@ -8,7 +8,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/alcove ./cmd/alcove
 
-# Stage 2: Minimal runtime with docker-cli & docker compose plugin (pinned base).
+# Stage 2: Minimal runtime with Compose, cloud access and restore tools (pinned base).
 FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 # Package versions pinned to the Alpine 3.21 x86_64 repository snapshot.
 RUN apk add --no-cache \
@@ -16,7 +16,8 @@ RUN apk add --no-cache \
       tzdata=2026f-r0 \
       docker-cli=27.3.1-r5 \
       docker-cli-compose=2.31.0-r5 \
-      rclone=1.68.2-r5
+      rclone=1.68.2-r5 \
+      restic=0.17.3-r5
 RUN addgroup -g 10001 -S alcove && adduser -S -D -H -u 10001 -G alcove alcove
 WORKDIR /app
 COPY --from=builder /out/alcove /usr/local/bin/alcove

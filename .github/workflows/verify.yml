@@ -27,10 +27,11 @@ jobs:
           for f in cmd/alcove/web/*.js; do node --input-type=module --check < "$f"; done
           node --test tests/*.test.mjs
 
-      - name: Check installer release download
+      - name: Check installer release download and dependencies
         run: |
           bash -n install.sh
           bash tests/install-release.sh
+          bash tests/install-dependencies.sh
 
       - name: Vet
         run: go vet ./...

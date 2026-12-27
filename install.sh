@@ -2,13 +2,14 @@
 set -euo pipefail
 
 REPO="${ALCOVE_REPO:-akdrhmz/alcove}"
-RELEASE_TAG="v0.1.51"
+RELEASE_TAG="v0.1.52"
 PORT="8080"
 BUILD_LOCAL=0
 USER_MODE=0
 SKIP_RCLONE=0
 SKIP_TRIVY=0
 SKIP_DOCKER=0
+SKIP_RESTIC=0
 TRIVY_VERSION="${ALCOVE_TRIVY_VERSION:-0.77.0}"
 
 usage() {
@@ -16,7 +17,6 @@ usage() {
 Alcove Kurulum Betiği (Linux / Raspberry Pi)
 
 Kullanım:
-  curl -fsSL https://kadirhamza.com/install.sh | bash
   ./install.sh [seçenekler]
 
 Seçenekler:
@@ -26,6 +26,7 @@ Seçenekler:
   --no-docker   Docker/Compose otomatik kurulumunu atla
   --no-rclone   rclone otomatik kurulum adımını atla
   --no-trivy    Trivy güvenlik tarayıcısı kurulumunu atla
+  --no-restic   Restic paket kurulumunu atla (sistem modu)
   -h, --help    Bu yardım mesajını göster
 EOF
 }
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --no-docker) SKIP_DOCKER=1; shift ;;
     --no-rclone) SKIP_RCLONE=1; shift ;;
     --no-trivy) SKIP_TRIVY=1; shift ;;
+    --no-restic) SKIP_RESTIC=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *)
       echo "Bilinmeyen seçenek: $1" >&2
@@ -466,6 +468,34 @@ detect_pkg_manager() {
   else echo ""; fi
 }
 
+install_restic() {
+  if command -v restic >/dev/null 2>&1; then
+    ok "Restic zaten kurulu."
+    return 0
+  fi
+  if [[ "$USER_MODE" -eq 1 ]]; then
+    log "Kullanıcı modunda Restic otomatik kurulmaz. Geri yükleme için restic kurun veya ALCOVE_RESTIC_BIN ile yolunu belirtin."
+    return 0
+  fi
+
+  log "Yedek geri yükleme için dağıtımın Restic paketi deneniyor..."
+  case "$(detect_pkg_manager)" in
+    apt)
+      $SUDO apt-get update -qq || true
+      $SUDO apt-get install -y restic || true ;;
+    dnf)    $SUDO dnf install -y restic || true ;;
+    pacman) $SUDO pacman -S --noconfirm --needed restic || true ;;
+    zypper) $SUDO zypper --non-interactive install restic || true ;;
+    apk)    $SUDO apk add --no-cache restic || true ;;
+  esac
+
+  if command -v restic >/dev/null 2>&1; then
+    ok "Restic dağıtım paketinden kuruldu."
+  else
+    warn "Restic otomatik kurulamadı; Alcove kurulumu devam ediyor. Geri yükleme için restic kurun veya ALCOVE_RESTIC_BIN ile yolunu belirtin."
+  fi
+}
+
 have_docker_compose() {
   docker compose version >/dev/null 2>&1
 }
@@ -618,6 +648,9 @@ if [[ "$USER_MODE" -eq 1 ]]; then
   check_docker_user_mode
 elif [[ "$SKIP_DOCKER" -eq 0 ]]; then
   install_docker
+fi
+if [[ "$SKIP_RESTIC" -eq 0 ]]; then
+  install_restic
 fi
 
 if [[ "$USER_MODE" -eq 1 ]]; then

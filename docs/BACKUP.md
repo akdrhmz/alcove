@@ -1,6 +1,6 @@
 # Yedekleme ve Geri Dönüş (Backrest / Restic)
 
-Alcove verileri **iki yerde** durur ve ikisi de yedek kapsamında olmalıdır:
+Alcove ayarlarını ve uygulama verilerini ayrı ayrı yedekleyin:
 
 | Yol | İçerik |
 |---|---|
@@ -8,9 +8,11 @@ Alcove verileri **iki yerde** durur ve ikisi de yedek kapsamında olmalıdır:
 | `ALCOVE_STACKS_DIR` (varsa ayrı) | Uygulama compose dosyaları |
 | Uygulama verileri (volume'lar, `./data`, fotoğraf/müzik klasörleri) | Konteynerlerin gerçek verisi |
 
-Bunu iki şey yapmaz: `data/state.json` içindeki oturum/parola alanları (Alcove parolaları salt-özet olarak saklar; kurtarma kodları da özetlenir) geri yüklenebilir, ama **uygulama veritabanı çalışırken kopyalamak** tutarsız yedek üretir (aşağıya bakın).
+**Gerekenler:** Doğrudan Restic deposunu listelemek veya dosya geri yüklemek için `restic` gerekir. Backrest'in listesini görmek için yerel Restic gerekmez. Backrest yedeğinden dosya geri yüklemek için gerekir. Sistem kurulumu Restic'i kurmayı dener. Compose imajı Restic içerir. Kullanıcı modunda veya `--no-restic` ile kurduysanız, Restic'i ayrıca kurun. Ayrıntılar: [Kurulum](INSTALL.md#özelliklere-göre-bağımlılıklar).
 
-## 1. Backrest'i konteyner olarak kur
+## 1. İsteğe bağlı: Backrest'i konteyner olarak kur
+
+Mevcut bir Restic deponuz varsa Backrest kurmadan 3. adıma geçin. Alcove içinde kısa Backrest rehberi **Ayarlar → Bakım Merkezi → Kaynaklar** bölümündedir.
 
 ```bash
 mkdir -p ~/backrest/{config,data,cache}
@@ -37,7 +39,7 @@ Yönetim → **Ayarlar → Bakım Merkezi → Kaynaklar → Kaynak ekle → Back
 
 Bakım Merkezi snapshot listesini, kapsam eşlemesini (hangi klasör yedekte yok), veritabanı uyarılarını ve son geri yükleme tarihini gösterir. Kaynak parolaları `data/maintenance-sources.json` içinde 0600 olarak tutulur, API yanıtlarında dönmez.
 
-Restic CLI ile de kullanabilirsiniz: `ALCOVE_RESTIC_BIN` yolunu verin ve kaynak türü olarak **Restic** seçin (repo + parola).
+Backrest olmadan **Kaynak ekle → Restic** seçin. Yedek deponun adresini ve parolasını girin. Restic varsayılan arama yolunda değilse Alcove servisine `ALCOVE_RESTIC_BIN=/tam/yol/restic` verin. Alcove konteynerdeyse depo ve hedef yoluna konteyner içinden erişebilmelidir. Backrest'i de konteynerde çalıştırıyorsanız Alcove'dan erişilen ağ adresini kullanın. `127.0.0.1` başka bir konteyneri göstermez.
 
 ## 4. Tutarlılık: veritabanları
 
@@ -53,20 +55,15 @@ Alcove Bakım Merkezi, uygulama kartlarında veritabanı uyarısını gösterir;
 Yedek, geri yüklenemediği sürece yedek değildir:
 
 ```bash
-# Ayrı bir hedefe geri yükleme + doğrulama
-restic -r <repo> restore latest --target /tmp/restore-test --verify --include /alcove-data
+# Restic deposunun adresini girin. Parolayı Restic isteyince girin.
+read -r -p 'Restic deposu: ' repo
+restic -r "$repo" ls latest
+hedef=$(mktemp -d)
+# /alcove-data, yukarıdaki Backrest örneğindeki snapshot yoludur.
+restic -r "$repo" restore latest --target "$hedef" --verify --include /alcove-data
 ```
 
-Kontrol: `state.json`, `users/<kullanıcı>/settings.json` ve bir stack dosyası açılıyor mu? Sonra Alcove servisini durdurup gerçek geri yükleme:
-
-```bash
-systemctl stop alcove
-# dizini değiştir (eski haliyle yedekli kalsın)
-mv /var/lib/alcove /var/lib/alcove.eski
-restic -r <repo> restore latest --target / --include /alcove-data
-chown -R <servis-kullanıcısı>:<grubu> /var/lib/alcove   # sistem modunda User= satırındaki kullanıcı
-systemctl start alcove
-```
+Snapshot'ta yol farklıysa `restic ls` çıktısındaki yolu kullanın. Örnek Backrest düzeninde dosyalar `$hedef/alcove-data` altında çıkar. `state.json`, kullanıcı ayarları ve bir stack dosyasını kontrol edin. Çalışan veri dizininin üzerine doğrudan geri yüklemeyin. Gerçek geri dönüşte servisi durdurun, mevcut veri dizininin bir kopyasını tutun ve doğruladığınız dosyaları doğru sahiplikle veri dizinine taşıyın.
 
 Geri yükleme sonrası ayar dosyası yazılamazsa Alcove değişikliği geri alır ve API hatası döndürür; sessiz yarım durum bırakmaz.
 

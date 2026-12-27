@@ -32,7 +32,7 @@ for f in cmd/alcove/web/*.js; do node --input-type=module --check < "$f"; done
 node --test tests/kesif.test.mjs tests/qr.test.mjs tests/icons.test.mjs tests/stack-view.test.mjs tests/compose-check.test.mjs
 ```
 
-Kurulum betiği üzerinde çalışırken: `bash -n install.sh` ve duman testi için `./install.sh --build --no-docker --no-rclone --no-trivy` gibi bayrakları kullanın.
+Kurulum betiğini `bash tests/install-release.sh` ve `bash tests/install-dependencies.sh` ile çevrimdışı sınayın. Gerçek kurulum testini ayrı bir VM'de çalıştırın. İsteğe bağlı araçları kurmadan sınamak için `--no-docker --no-rclone --no-trivy --no-restic` kullanın.
 
 ## Kod ilkeleri
 

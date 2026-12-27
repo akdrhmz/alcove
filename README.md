@@ -4,7 +4,7 @@
 
 [Kurulum](docs/INSTALL.md) · [Sorun giderme](docs/TROUBLESHOOTING.md) · [Güvenlik](docs/SECURITY.md) · [Yedekleme](docs/BACKUP.md) · [SSS](docs/FAQ.md) · [Katkı](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
-> **Sürüm:** `v0.1.51` (ilk ön sürüm serisi) · **Lisans:** [AGPL-3.0-or-later](./LICENSE) · **Mimari:** Saf Go 1.26.12 standart kütüphanesi (`0` harici Go paketi, `0` npm bağımlılığı, derleme adımı yok) · **İkili boyutu:** ~15 MB (`CGO_ENABLED=0`, gömülü `xterm.js` + `noVNC` dahil)
+> **Sürüm:** `v0.1.52` · **Lisans:** [AGPL-3.0-or-later](./LICENSE) · **Mimari:** Saf Go 1.26.12 standart kütüphanesi (`0` harici Go paketi, `0` npm bağımlılığı, derleme adımı yok) · **İkili boyutu:** ~15 MB (`CGO_ENABLED=0`, gömülü `xterm.js` + `noVNC` dahil)
 
 ---
 
@@ -84,10 +84,12 @@
 ### Seçenek 1 — Tek-Satır Kurulum (Linux / Raspberry Pi, Önerilen)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/v0.1.52/install.sh | bash
 ```
 
-> **Desteklenen mimariler:** `amd64`, `arm64` (Raspberry Pi 4/5) ve `armv7` (Raspberry Pi 3). `./install.sh --build` yerel kaynaktan derler, `--user` root olmadan kullanıcı servisi kurar, `--no-docker` Docker/Compose kurulumunu, `--no-rclone` rclone adımını, `--no-trivy` Trivy güvenlik tarayıcısı kurulumunu atlar. Sistem modunda Docker yoksa dağıtımın paket yöneticisiyle (apt/dnf/pacman/zypper/apk) Docker Engine + Compose v2 kurulur ve kullanıcı `docker` grubuna eklenir (yeni oturum gerekir). Kurulum Trivy 0.77.0'ı GitHub Releases'ten SHA-256 doğrulayarak `~/.local/bin/trivy` (yönetici modunda `/usr/local/bin/trivy`) altına kurar. Ekransız kurulumda kalan her şey (bulut bağlama dahil) başka bir cihazın tarayıcısından tamamlanır.
+**Desteklenen mimariler:** `amd64`, `arm64` (Raspberry Pi 4/5) ve `armv7` (Raspberry Pi 3). Hazır ikili için Go ve Node.js gerekmez.
+
+Kurulum betiği bulut bağlantıları için rclone, güvenlik taramaları için Trivy kurmayı dener. Sistem modunda ayrıca Docker/Compose ve yedek geri yükleme için Restic kurmayı dener. Bunlar Alcove'un temel işlevleri için şart değildir. Kurulum adımlarını `--no-docker`, `--no-rclone`, `--no-trivy` veya `--no-restic` ile ayrı ayrı atlayabilirsiniz. `--user` Docker ve Restic için sistem paketi kurmaz. [Kurulum ve bağımlılıklar](docs/INSTALL.md#özelliklere-göre-bağımlılıklar).
 
 ### Seçenek 2 — Docker Compose ile Sunucuda Çalıştır
 
@@ -127,10 +129,10 @@ make demo
 | `ALCOVE_DOCKER_SOCKET` | Otomatik algılama | Docker veya Podman Unix soketi |
 | `ALCOVE_ENABLE_TERMINAL` | `true` | `false` yapılırsa PTY terminal ve exec API'si kapatılır; demo modunda her zaman kapalı |
 | `ALCOVE_FORWARD_AUTH` | `false` | `1`/`true` yapılırsa Nginx `auth_request` için `GET /api/auth/forward-auth` uç noktası açılır (HTTP Basic, oturum oluşturmaz) |
-| `ALCOVE_BACKREST_URL` | boş | Bakım Merkezi'nin salt okunur Backrest `GetConfig`/`ListSnapshots` bağlantısı (ör. `http://127.0.0.1:9898`); boşsa yedek bilgisi kapalıdır |
+| `ALCOVE_BACKREST_URL` | boş | İsteğe bağlı Backrest adresi (ör. `http://127.0.0.1:9898`). Doğrudan Restic kaynağını kullanmak için gerekmez. |
 | `ALCOVE_TRIVY_DIR` | `<DATA_DIR>/security/trivy` | Güvenlik Merkezi Trivy önbellek dizini; eski JSON raporları da buradan okunur |
 | `ALCOVE_TRIVY_BIN` | `trivy` (yoksa `~/.local/bin/trivy`) | Güvenlik Merkezi taramasında kullanılan Trivy ikilisi |
-| `ALCOVE_RESTIC_BIN` | `restic` | Ayrı hedefe geri yüklemede kullanılan restic ikilisi |
+| `ALCOVE_RESTIC_BIN` | `restic` | Restic depolarını listelemek ve dosya geri yüklemek için kullanılan ikili. Başka konumdaysa servise mutlak yol verin. |
 | `ALCOVE_DEMO` | `false` | `1` yapıldığında örnek verilerle önizleme modunda açılır |
 | `ALCOVE_TRUSTED_PROXIES` | `127.0.0.0/8,::1/128` | `X-Forwarded-For` yalnız bu IP/CIDR listesindeki vekillerden kabul edilir; NPM/Docker ağı ayrıca eklenmeli |
 
