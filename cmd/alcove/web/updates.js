@@ -1,6 +1,6 @@
-import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg220";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg220";
-import { icon } from "/icons.js?v=pkg220";
+import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg221";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg221";
+import { icon } from "/icons.js?v=pkg221";
 
 const SECTIONS = [
   ['alcove', 'Alcove', 'download'],
@@ -172,9 +172,12 @@ function renderAlcove(c) {
       <div class="upd-card-main">
         <div class="upd-card-title"><span class="upd-card-ic">${icon('download', 18)}</span><div><strong>Alcove</strong><span class="cell-sub">Yeni sürüm hazır</span></div></div>
         <div class="upd-version-line"><span class="mono">v${esc(current)}</span><span class="upd-arrow">${icon('arrowUp', 14)}</span><strong class="mono">v${esc(h.latest)}</strong></div>
-        <p class="upd-copy">Yeni sürüm GitHub sürüm sayfasında yayınlandı. Güncelleme adımlarını sürüm notlarında bulabilirsin.</p>
+        <p class="upd-copy">${h.panel_update ? 'Güncelleme yalnız Alcove servisini yeniden başlatır.' : 'Bu sürüm için elle güncelleme adımlarını sürüm notlarında bulabilirsin.'}</p>
       </div>
-      ${h.release_url ? `<a class="btn btn-primary btn-sm" href="${esc(h.release_url)}" target="_blank" rel="noopener noreferrer">${icon('external', 14)} Sürüm Notları</a>` : ''}
+      <div class="upd-card-actions">
+        ${h.panel_update ? `<button type="button" class="btn btn-primary btn-sm" data-upd-alcove ${state.updateCenterAction ? 'disabled' : ''}>${icon('download', 14)} Alcove’u Güncelle</button>` : ''}
+        ${h.release_url ? `<a class="btn ${h.panel_update ? '' : 'btn-primary'} btn-sm" href="${esc(h.release_url)}" target="_blank" rel="noopener noreferrer">${icon('external', 14)} Sürüm Notları</a>` : ''}
+      </div>
     </article>`;
   }
   return `<div class="upd-line upd-line-ok">${icon('check', 16)}<span><strong>Güncel</strong> · <span class="mono">v${esc(current)}</span></span></div>`;
@@ -395,6 +398,49 @@ export function renderUpdateCenterWindow() {
   </div>`;
 }
 
+function openAlcoveUpdateModal(version) {
+  if (!version || state.updateCenterAction) return;
+  showModal('Alcove’u Güncelle',
+    `<p>v${esc(version)} kurulacak. Alcove kısa süre kapanır; açık terminal ve uzak masaüstü oturumları kesilebilir.</p>
+     <div class="field"><label for="upd-alcove-pw">Alcove yönetici parolası</label><input class="input" id="upd-alcove-pw" type="password" autocomplete="current-password"></div>`,
+    '<button type="button" class="btn" id="upd-alcove-cancel">İptal</button><button type="button" class="btn btn-primary" id="upd-alcove-go">Güncelle</button>');
+  document.getElementById('upd-alcove-cancel')?.addEventListener('click', closeModal);
+  document.getElementById('upd-alcove-go')?.addEventListener('click', async (e) => {
+    const input = document.getElementById('upd-alcove-pw');
+    if (!input?.value) { input?.focus(); return; }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    state.updateCenterAction = 'alcove';
+    try {
+      await api('/api/system/alcove-update', { method: 'POST', body: { version, password: input.value } });
+    } catch (err) {
+      state.updateCenterAction = '';
+      btn.disabled = false;
+      toast(err.message || 'Güncelleme başlatılamadı', 'err');
+      return;
+    } finally {
+      input.value = '';
+    }
+    closeModal();
+    toast('Güncelleme başladı. Alcove’un yeniden açılması bekleniyor…');
+    render();
+    const deadline = Date.now() + 150_000;
+    let healthy = 0;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      try {
+        const res = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+        const h = res.ok ? await res.json() : {};
+        healthy = h.ok && h.version === version ? healthy + 1 : 0;
+        if (healthy >= 2) { window.location.reload(); return; }
+      } catch { healthy = 0; }
+    }
+    state.updateCenterAction = '';
+    toast('Yeni sürüm doğrulanamadı. Alcove’u yeniden açıp sürümü kontrol et.', 'err');
+    render();
+  });
+}
+
 function openSystemPasswordModal(kind) {
   const reboot = kind === 'reboot';
   showModal(
@@ -468,6 +514,10 @@ export function bindUpdateCenterEvents() {
     }
     if (e.target.closest('#btn-upd-scan')) {
       if (!state.updateCenterLoading) loadUpdateCenter(true);
+      return;
+    }
+    if (e.target.closest('[data-upd-alcove]')) {
+      openAlcoveUpdateModal(state.updateCenter?.alcove?.latest);
       return;
     }
     const sysBtn = e.target.closest('[data-upd-system]');

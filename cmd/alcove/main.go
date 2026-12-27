@@ -34,6 +34,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "disk-helper" {
 		os.Exit(system.RunDiskHelper(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "panel-update-worker" {
+		if len(os.Args) != 4 {
+			log.Fatal("güncelleme işçisi geçersiz argüman aldı")
+		}
+		if err := server.RunPanelUpdateWorker(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	healthcheck := flag.Bool("healthcheck", false, "check local /healthz and exit 0 on healthy")
 	versionFlag := flag.Bool("version", false, "print Alcove version")
 	publicDemo := flag.Bool("public-demo", false, "serve the isolated read-only example desktop")

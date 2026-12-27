@@ -2,6 +2,14 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.54 — 27 Aralık 2026
+
+- **Panelden Alcove güncelleme:** Güncelleme Merkezi'nde yönetici parolasıyla onaylanan "Alcove'u Güncelle" düğmesi eklendi. Yalnız aynı sürüm serisindeki kararlı yamalar, sürüm notundaki uyumluluk işaretiyle ve mimariye göre SHA-256 doğrulanarak kurulur; ayrı kullanıcı servisinde çalışır, sağlık kontrolü başarısız olursa önceki ikili geri yüklenir.
+- **Kurulum betiği:** `--user` modunda Trivy güvenlik tarayıcısı dosya kökü dışına, sudo varsa `/usr/local/bin/trivy` konumuna kurulur.
+- **İzole demo:** Alcove demo sitesi giriş yapılabilen geçici bir çalışma alanı oldu; tema, vurgu ve hazır duvar kâğıdı seçilebilir, örnek materyallerle dosya kopyalama/taşıma/adlandırma/silme ve önizleme çalışır. Duvar kâğıdı yükleme ve dosya içeriği düzenleme kapalıdır; çıkışta veya 45 dakika hareketsizlikte her şey sıfırlanır.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.53 — 27 Aralık 2026
 
 - **Güvenlik ve veri bütünlüğü:** Disk bağlama yardımcısı (`alcove-disk-helper`) aygıt/bölüm kontrolleri, `unmount` ve `ntfs3` desteğiyle sertleştirildi; paylaşım, üye klasör dışlama ve dosya kopyala/taşı/adlandır yol kontrolleri sıkılaştırıldı; S3 ve OAuth bulut kimlik bilgilerinin kaydı düzeltildi; Restic/Backrest geri yükleme güvenlik denetimleri ve VNC oturum doğrulaması güçlendirildi; sistem yükseltme ve WebSocket çerçeve okuma güvenliği iyileştirildi.

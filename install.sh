@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="${ALCOVE_REPO:-akdrhmz/alcove}"
-RELEASE_TAG="v0.1.53"
+RELEASE_TAG="v0.1.54"
 PORT="8080"
 BUILD_LOCAL=0
 USER_MODE=0
@@ -404,12 +404,25 @@ install_trivy() {
     ok "trivy zaten kurulu ($("$existing_trivy" --version 2>/dev/null | awk 'NR==1{print $2}' || echo 'mevcut'))"
     return 0
   fi
+  # Kullanıcı modunda BIN_DIR ev dizininde kalır (FILES_ROOT altında); Alcove
+  # oradaki ikilileri çalıştırmaz. Trivy dosya kökü dışına, gerekirse sudo ile
+  # sistem konumuna (/usr/local/bin) kurulur.
+  local trivy_dir="$BIN_DIR"
+  local trivy_sudo="$SUDO"
   if [[ "$bin_dir_norm" == "$files_root_norm" || "$bin_dir_norm" == "${files_root_norm}/"* ]]; then
-    warn "Kullanıcı modunda Trivy ${BIN_DIR} içine kurulmaz (ALCOVE_FILES_ROOT=${FILES_ROOT} altındaki ikililer güvenlik nedeniyle çalıştırılmaz). Güvenlik Merkezi taraması için Trivy'yi dosya kökü dışına (ör. /usr/local/bin/trivy) kurun veya ALCOVE_TRIVY_BIN ile yol verin."
-    return 0
+    if [[ "$(id -u)" -eq 0 ]]; then
+      trivy_dir="/usr/local/bin"
+      trivy_sudo=""
+    elif command -v sudo >/dev/null 2>&1; then
+      trivy_dir="/usr/local/bin"
+      trivy_sudo="sudo"
+    else
+      warn "Trivy ${BIN_DIR} içine kurulmaz (dosya kökü altındaki ikililer çalıştırılmaz) ve sudo bulunamadı; Güvenlik Merkezi için Trivy'yi /usr/local/bin/trivy konumuna kurun veya ALCOVE_TRIVY_BIN ile yol verin."
+      return 0
+    fi
   fi
-  if [[ -x "${BIN_DIR}/trivy" ]]; then
-    ok "trivy zaten kurulu (${BIN_DIR}/trivy)"
+  if [[ -x "${trivy_dir}/trivy" ]]; then
+    ok "trivy zaten kurulu (${trivy_dir}/trivy)"
     return 0
   fi
 
@@ -475,12 +488,12 @@ install_trivy() {
     warn "Trivy arşivi açılamadı; kurulum atlandı."
     return 0
   fi
-  $SUDO mkdir -p "$BIN_DIR"
-  if ! $SUDO install -m 0755 "${TMP_DIR}/trivy-ext/trivy" "${BIN_DIR}/trivy"; then
+  $trivy_sudo mkdir -p "$trivy_dir"
+  if ! $trivy_sudo install -m 0755 "${TMP_DIR}/trivy-ext/trivy" "${trivy_dir}/trivy"; then
     warn "Trivy ikilisi kopyalanamadı; kurulum atlandı."
     return 0
   fi
-  ok "Trivy ${ver} kuruldu (${BIN_DIR}/trivy)."
+  ok "Trivy ${ver} kuruldu (${trivy_dir}/trivy)."
 }
 
 if [[ "$BUILD_LOCAL" -eq 1 ]]; then

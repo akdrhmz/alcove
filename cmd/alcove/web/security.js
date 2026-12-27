@@ -1,6 +1,6 @@
-import { api, render, toast } from "./app.js?v=pkg220";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg220";
-import { icon } from "/icons.js?v=pkg220";
+import { api, render, toast } from "./app.js?v=pkg221";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg221";
+import { icon } from "/icons.js?v=pkg221";
 
 const SEV = {
   CRITICAL: { label: 'Kritik', cls: 'crit' },
@@ -567,6 +567,7 @@ function renderTabs(report) {
 function renderReport(report, resp) {
   const scanning = !!resp?.scanning;
   const trivy = report.trivy || {};
+  const skipped = trivy.available === false;
   let body = '';
   if (state.securityTab === 'findings') body = renderFindingsTab(report);
   else if (state.securityTab === 'images') body = renderImagesTab(report);
@@ -576,7 +577,8 @@ function renderReport(report, resp) {
   return `
     <div class="sec-tabs-wrap">${renderTabs(report)}</div>
     ${scanning ? `<div class="sec-scan-banner">${icon('refresh', 15)} <div><strong>Yeni tarama sürüyor</strong><span>Mevcut rapor görüntüleniyor; tarama bitince otomatik güncellenecek.</span></div></div>` : ''}
-    <div class="sec-tab-body">${body}</div>`;
+    ${skipped ? `<div class="sec-inline-error" role="status">${icon('info', 15)} <div><strong>CVE taraması yapılmadı.</strong> Trivy çalışmadığı için açık sayısı ve risk puanı hesaplanamadı. Port ve sistem denetimleri ayrı gösterilir.</div></div>` : ''}
+    <div class="sec-tab-body">${skipped && ['overview', 'findings'].includes(state.securityTab) ? '' : body}</div>`;
 }
 
 export function renderSecurityWindow() {

@@ -257,6 +257,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/system", s.auth(false, s.handleSystem))
 	s.mux.HandleFunc("GET /api/system/update-check", s.admin(false, s.handleUpdateCheck))
+	s.mux.HandleFunc("POST /api/system/alcove-update", s.admin(true, s.handleAlcoveUpdate))
 	s.mux.HandleFunc("GET /api/system/updates", s.admin(false, s.handleServerUpdates))
 	s.mux.HandleFunc("POST /api/system/upgrade", s.admin(true, s.handleSystemUpgrade))
 	s.mux.HandleFunc("POST /api/system/reboot", s.admin(true, s.handleSystemReboot))
@@ -516,6 +517,7 @@ type updateCheckResult struct {
 	Current         string `json:"current"`
 	Latest          string `json:"latest"`
 	UpdateAvailable bool   `json:"update_available"`
+	PanelUpdate     bool   `json:"panel_update,omitempty"`
 	ReleaseURL      string `json:"release_url,omitempty"`
 	Error           string `json:"error,omitempty"`
 	CheckedAt       string `json:"checked_at,omitempty"`
@@ -729,8 +731,11 @@ func (s *Server) refreshUpdateCheck(ctx context.Context, force bool) updateCheck
 		return updateCheckResult{Current: config.Version, Error: "sürüm bilgisi alınamadı (HTTP " + strconv.Itoa(resp.StatusCode) + ")"}
 	}
 	var gh struct {
-		TagName string `json:"tag_name"`
-		HTMLURL string `json:"html_url"`
+		TagName    string `json:"tag_name"`
+		HTMLURL    string `json:"html_url"`
+		Body       string `json:"body"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&gh); err != nil {
 		return updateCheckResult{Current: config.Version, Error: "sürüm yanıtı ayrıştırılamadı"}
@@ -749,6 +754,7 @@ func (s *Server) refreshUpdateCheck(ctx context.Context, force bool) updateCheck
 		Current:         config.Version,
 		Latest:          latest,
 		UpdateAvailable: isNewerVersion(latest, config.Version),
+		PanelUpdate:     !gh.Draft && !gh.Prerelease && gh.TagName == "v"+latest && panelReleaseMarked(gh.Body) && s.panelUpdateAvailable(latest),
 		ReleaseURL:      releaseURL,
 		CheckedAt:       time.Now().UTC().Format(time.RFC3339),
 	}

@@ -1,14 +1,14 @@
-import { allJobs, api, bindJobsPopEvents, closeModal, confirmDialog, copyText, dropLocalSession, loadCoreData, lockScreen, logoutOnServer, pollJobsNow, releaseBackGuard, render, showModal, syncBackGuard, toast, updateJobsUI } from "./app.js?v=pkg220";
-import { containerCtxItems, loadResources, openLogsModal, patchSystemWindow, renderDockerWindow, renderSystemWindow } from "./docker.js?v=pkg220";
-import { loadFiles, loadFilesMeta, renderFilesWindow } from "./files.js?v=pkg220";
-import { connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, renderTerminalWindow, renderVncWindow } from "./remote.js?v=pkg220";
-import { persistPrefs, renderSettingsWindow } from "./settings.js?v=pkg220";
-import { renderSecurityWindow } from "./security.js?v=pkg220";
-import { loadUpdateCenter, renderUpdateCenterWindow, updateCenterCount } from "./updates.js?v=pkg220";
-import { $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, fmtBytes, fmtRate, fmtUptime, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resolveDockLayout, runtime, safeHttpURL, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg220";
-import { loadStore, openInstallModal, renderStoreWindow } from "./store.js?v=pkg220";
-import { readAvatarFile } from "./avatar-utils.js?v=pkg220";
-import { guessContainerMeta, icon } from "/icons.js?v=pkg220";
+import { allJobs, api, bindJobsPopEvents, closeModal, confirmDialog, copyText, dropLocalSession, loadCoreData, lockScreen, logoutOnServer, pollJobsNow, releaseBackGuard, render, showModal, syncBackGuard, toast, updateJobsUI } from "./app.js?v=pkg221";
+import { containerCtxItems, loadResources, openLogsModal, patchSystemWindow, renderDockerWindow, renderSystemWindow } from "./docker.js?v=pkg221";
+import { loadFiles, loadFilesMeta, renderFilesWindow } from "./files.js?v=pkg221";
+import { connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, renderTerminalWindow, renderVncWindow } from "./remote.js?v=pkg221";
+import { persistPrefs, renderSettingsWindow } from "./settings.js?v=pkg221";
+import { renderSecurityWindow } from "./security.js?v=pkg221";
+import { loadUpdateCenter, renderUpdateCenterWindow, updateCenterCount } from "./updates.js?v=pkg221";
+import { $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, fmtBytes, fmtRate, fmtUptime, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resolveDockLayout, runtime, safeHttpURL, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg221";
+import { loadStore, openInstallModal, renderStoreWindow } from "./store.js?v=pkg221";
+import { readAvatarFile } from "./avatar-utils.js?v=pkg221";
+import { guessContainerMeta, icon } from "/icons.js?v=pkg221";
 
 const APP_OVERRIDE_TONES = new Set(['sky', 'emerald', 'violet', 'amber', 'rose']);
 
