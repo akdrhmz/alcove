@@ -1,11 +1,11 @@
-import { api, choiceDialog, closeModal, confirmDialog, copyText, dropLocalSession, pollJobsNow, promptDialog, render, showModal, startFastJobPoll, toast, trimLocalJobs, updateJobsUI } from "./app.js?v=pkg225";
-import { deleteCloudRemote, openAddCloudModal, openCloudManagerModal, openEditCloudModal, openOpenlistVisibilityModal, renameCloudRemote } from "./cloud.js?v=pkg225";
-import { openCtxMenu, openWin, stopPolling } from "./desktop.js?v=pkg225";
-import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg225";
-import { persistPrefs } from "./settings.js?v=pkg225";
-import { esc, fmtBytes, fmtDate, fmtRate, isWinVisible, meterCls, runtime, state, t, uiLocale } from "./state.js?v=pkg225";
-import { fileVisualIcon, icon } from "/icons.js?v=pkg225";
-import { qrSVG } from "/qr.js?v=pkg225";
+import { api, choiceDialog, closeModal, confirmDialog, copyText, dropLocalSession, pollJobsNow, promptDialog, render, showModal, startFastJobPoll, toast, trimLocalJobs, updateJobsUI } from "./app.js?v=pkg226";
+import { deleteCloudRemote, openAddCloudModal, openCloudManagerModal, openEditCloudModal, openOpenlistVisibilityModal, renameCloudRemote } from "./cloud.js?v=pkg226";
+import { openCtxMenu, openWin, stopPolling } from "./desktop.js?v=pkg226";
+import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg226";
+import { persistPrefs } from "./settings.js?v=pkg226";
+import { esc, fmtBytes, fmtDate, fmtRate, isWinVisible, meterCls, runtime, state, t, uiLocale } from "./state.js?v=pkg226";
+import { fileVisualIcon, icon } from "/icons.js?v=pkg226";
+import { qrSVG } from "/qr.js?v=pkg226";
 
 function toggleFilesView() {
   const view = state.filesView === 'grid' ? 'list' : 'grid';

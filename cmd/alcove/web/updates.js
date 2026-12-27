@@ -1,6 +1,6 @@
-import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg225";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg225";
-import { icon } from "/icons.js?v=pkg225";
+import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg226";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg226";
+import { icon } from "/icons.js?v=pkg226";
 
 const SECTIONS = [
   ['alcove', 'Alcove', 'download'],
@@ -122,6 +122,9 @@ export async function loadUpdateCenter(force = false) {
     if (imgRes.status === 'fulfilled') state.imageUpdates = img;
     if (stOk) state.stacks = stacks;
     if (scanRes.status === 'fulfilled' && scanRes.value) state.updateScan = scanRes.value;
+    else if (scanRes.status === 'rejected') {
+      state.updateCenterError = `Tarama ayarları okunamadı: ${scanRes.reason?.message || 'bilinmeyen hata'}`;
+    }
   } catch (err) {
     if (seq !== updateCenterSeq) return;
     state.updateCenterError = err.message || 'Güncelleme bilgileri yüklenemedi';
@@ -131,6 +134,25 @@ export async function loadUpdateCenter(force = false) {
       render();
     }
   }
+}
+
+function imagePartialErrors(center) {
+  return (center.images?.items || []).filter((it) => it.error && !it.update_available).length;
+}
+
+function sectionError(center, id) {
+  if (id === 'alcove') {
+    const err = center.alcove?.error;
+    return !!err && !String(err).includes('404');
+  }
+  if (id === 'system') return !!center.system?.error;
+  if (id === 'images') return !!center.images?.error;
+  if (id === 'store') return !!center.store?.error;
+  return false;
+}
+
+function sectionWarn(center, id) {
+  return sectionError(center, id) || (id === 'images' && imagePartialErrors(center) > 0);
 }
 
 function sectionCount(center, id) {
@@ -243,8 +265,11 @@ function renderImages(c) {
   const items = (im.items || []).filter((it) => it.update_available);
   const errors = (im.items || []).filter((it) => it.error && !it.update_available);
   if (!items.length) {
-    return `<div class="upd-line upd-line-ok">${icon('check', 16)}<span><strong>Tüm imajlar güncel</strong> · ${Number(im.checked) || 0} imaj denetlendi${errors.length ? ` · ${errors.length} imaj okunamadı` : ''}</span></div>
-      ${errors.length ? `<div class="upd-note">${icon('info', 13)} ${errors.slice(0, 4).map((e) => `${esc(e.image)}: ${esc(e.error)}`).join(' · ')}</div>` : ''}`;
+    if (errors.length) {
+      return `<div class="upd-line upd-line-warn">${icon('info', 16)}<span><strong>${errors.length} imaj okunamadı</strong> · ${Number(im.checked) || 0} imaj denetlendi, güncelleme bulunamadı</span></div>
+        <div class="upd-note">${icon('info', 13)} ${errors.slice(0, 4).map((e) => `${esc(e.image)}: ${esc(e.error)}`).join(' · ')}</div>`;
+    }
+    return `<div class="upd-line upd-line-ok">${icon('check', 16)}<span><strong>Tüm imajlar güncel</strong> · ${Number(im.checked) || 0} imaj denetlendi</span></div>`;
   }
   return `
     <div class="upd-list">
@@ -333,6 +358,8 @@ function sectionPill(c, id) {
   const n = sectionCount(c, id);
   if (n) return `<span class="upd-status-pill is-warn">${n} güncelleme</span>`;
   if (id === 'alcove' && c.alcove?.error) return `<span class="upd-status-pill is-muted">Akış yok</span>`;
+  if (sectionError(c, id)) return `<span class="upd-status-pill is-warn">Okunamadı</span>`;
+  if (id === 'images' && imagePartialErrors(c) > 0) return `<span class="upd-status-pill is-warn">${imagePartialErrors(c)} imaj okunamadı</span>`;
   if (id === 'system' && c.system?.reboot_required) return `<span class="upd-status-pill is-warn">Yeniden başlatma</span>`;
   return `<span class="upd-status-pill is-ok">Güncel</span>`;
 }
@@ -349,25 +376,29 @@ function renderUpdateHero(c, total) {
   const interval = scanIntervalNow();
   const scan = state.updateScan || {};
   const last = scan.last_scan_at || c.fetched_at || c.images?.checked_at;
+  const failedLabels = SECTIONS.filter(([id]) => sectionError(c, id)).map(([, label]) => label);
   const headline = total
     ? `${total} güncelleme var`
-    : reboot ? 'Yeniden başlatma bekliyor' : 'Her şey güncel';
+    : failedLabels.length ? 'Bazı denetimler yapılamadı'
+      : reboot ? 'Yeniden başlatma bekliyor' : 'Her şey güncel';
   const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
   const sub = [`Son tarama: ${fmtWhen(last)}`];
+  if (failedLabels.length) sub.push(`Okunamadı: ${failedLabels.join(', ')}`);
   if (interval > 0 && scan.next_scan_at) {
     sub.push(`Sonraki tarama: ${scan.last_scan_at && sameDay(scan.last_scan_at, scan.next_scan_at) ? fmtClock(scan.next_scan_at) : fmtWhen(scan.next_scan_at)}`);
   }
   const btn = `<button type="button" class="btn btn-sm${total ? ' btn-primary' : ''}" id="btn-upd-scan" ${state.updateCenterLoading ? 'disabled' : ''}>${state.updateCenterLoading ? `<span class="upd-spin"></span> Taranıyor…` : `${icon('refresh', 15)} Şimdi tara`}</button>`;
   const chips = SECTIONS.map(([id, label, ic]) => {
     const n = sectionCount(c, id);
+    const warn = sectionWarn(c, id);
     const short = { alcove: 'Alcove', system: 'Sistem', images: 'İmajlar', store: 'Mağaza' }[id] || label;
-    return `<button type="button" class="upd-chip ${n ? 'is-warn' : 'is-ok'}" data-upd-tab="${id}">${icon(ic, 13)}<span class="upd-chip-full">${esc(label)}</span><span class="upd-chip-short">${esc(short)}</span><b>${n || '✓'}</b></button>`;
+    return `<button type="button" class="upd-chip ${n || warn ? 'is-warn' : 'is-ok'}" data-upd-tab="${id}">${icon(ic, 13)}<span class="upd-chip-full">${esc(label)}</span><span class="upd-chip-short">${esc(short)}</span><b>${n || (warn ? '!' : '✓')}</b></button>`;
   }).join('');
   const rebootChip = total && reboot ? `<button type="button" class="upd-chip is-warn" data-upd-tab="system">${icon('refresh', 13)}<span>Yeniden başlatma</span><b>Bekliyor</b></button>` : '';
   return `<section class="upd-hero">
     <div class="upd-hero-row">
       <div class="upd-hero-status">
-        <div class="upd-hero-ic ${total || reboot ? 'is-warn' : 'is-ok'}">${icon(total || reboot ? 'download' : 'check', 24)}</div>
+        <div class="upd-hero-ic ${total || reboot || failedLabels.length ? 'is-warn' : 'is-ok'}">${icon(total || reboot ? 'download' : failedLabels.length ? 'info' : 'check', 24)}</div>
         <div class="upd-hero-text">
           <h2>${esc(headline)}</h2>
           <p>${esc(sub.join(' · '))}</p>
@@ -383,6 +414,7 @@ function renderUpdateHero(c, total) {
       </select>
       <span class="upd-auto-hint">Yalnız denetler; güncellemeleri sen başlatırsın.</span>
     </div>
+    ${scan.last_error ? `<div class="upd-note upd-note-warn">${icon('info', 13)} Son otomatik tarama hataları: ${esc(scan.last_error)}</div>` : ''}
     ${state.updateCenterError ? `<div class="upd-note upd-note-warn">${icon('info', 13)} ${esc(state.updateCenterError)}</div>` : ''}
   </section>`;
 }

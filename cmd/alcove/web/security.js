@@ -1,6 +1,6 @@
-import { api, render, toast } from "./app.js?v=pkg225";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg225";
-import { icon } from "/icons.js?v=pkg225";
+import { api, render, toast } from "./app.js?v=pkg226";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg226";
+import { icon } from "/icons.js?v=pkg226";
 
 const SEV = {
   CRITICAL: { label: 'Kritik', cls: 'crit' },

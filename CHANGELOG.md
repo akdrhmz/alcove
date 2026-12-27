@@ -2,6 +2,12 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.57 — 28 Aralık 2026
+
+- **Güncelleme Merkezi artık hataları gizlemiyor:** Bir denetim kaynağı okunamazsa başlık "Her şey güncel" göstermiyor; okunamayan bölümler yazılıyor ve rozetler "Okunamadı" oluyor. Kısmi imaj taraması ve otomatik tarama hataları da görünür durumda.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.56 — 28 Aralık 2026
 
 - **Panelden güncelleme engeli görünür oldu:** Bir sürüm varken panelden güncelleme kullanılamıyorsa artık nedeni yazılıyor. Engel kurulum dizini izinlerinden kaynaklanıyorsa "Sorunu Düzelt" düğmesiyle grup/diğer yazma izinleri tek tıkla kaldırılıyor ve "Alcove'u Güncelle" düğmesi açılıyor.

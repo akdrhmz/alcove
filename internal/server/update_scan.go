@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/akdrhmz/alcove/internal/store"
@@ -20,6 +22,7 @@ import (
 type updateScanConfig struct {
 	IntervalMin int    `json:"interval_min"`
 	LastScanAt  string `json:"last_scan_at,omitempty"`
+	LastError   string `json:"last_error,omitempty"`
 }
 
 type updateScanResponse struct {
@@ -27,6 +30,7 @@ type updateScanResponse struct {
 	IntervalMin int    `json:"interval_min"`
 	LastScanAt  string `json:"last_scan_at,omitempty"`
 	NextScanAt  string `json:"next_scan_at,omitempty"`
+	LastError   string `json:"last_error,omitempty"`
 }
 
 var updateScanIntervals = []int{30, 60, 180, 360, 720, 1440}
@@ -106,7 +110,7 @@ func (s *Server) saveUpdateScanConfig(cfg updateScanConfig) error {
 func (s *Server) updateScanSnapshot() updateScanResponse {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
-	out := updateScanResponse{Enabled: s.scanCfg.IntervalMin > 0, IntervalMin: s.scanCfg.IntervalMin}
+	out := updateScanResponse{Enabled: s.scanCfg.IntervalMin > 0, IntervalMin: s.scanCfg.IntervalMin, LastError: s.scanCfg.LastError}
 	if !s.scanLastAt.IsZero() {
 		out.LastScanAt = s.scanLastAt.UTC().Format(time.RFC3339)
 	}
@@ -200,13 +204,24 @@ func (s *Server) runAutoUpdateScan(ctx context.Context) {
 
 	scanCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	_ = s.refreshUpdateCheck(scanCtx, true)
+	var errs []string
+	if up := s.refreshUpdateCheck(scanCtx, true); up.Error != "" {
+		errs = append(errs, "Alcove: "+up.Error)
+	}
 	pkg := system.CheckUpdates(scanCtx)
 	s.pkgUpdateMu.Lock()
 	s.pkgUpdateCache = &pkg
 	s.pkgUpdateAt = time.Now()
 	s.pkgUpdateMu.Unlock()
-	_ = s.refreshImageUpdates(scanCtx, true)
+	if pkg.Error != "" {
+		errs = append(errs, "Sistem: "+pkg.Error)
+	}
+	img := s.refreshImageUpdates(scanCtx, true)
+	if img.Error != "" {
+		errs = append(errs, "İmajlar: "+img.Error)
+	} else if img.Errors > 0 {
+		errs = append(errs, fmt.Sprintf("İmajlar: %d imaj okunamadı", img.Errors))
+	}
 
 	if ctx.Err() != nil {
 		return
@@ -215,6 +230,7 @@ func (s *Server) runAutoUpdateScan(ctx context.Context) {
 	s.scanMu.Lock()
 	s.scanLastAt = now
 	s.scanCfg.LastScanAt = now.UTC().Format(time.RFC3339)
+	s.scanCfg.LastError = strings.Join(errs, "; ")
 	err := s.saveUpdateScanConfig(s.scanCfg)
 	s.scanMu.Unlock()
 	if err != nil {

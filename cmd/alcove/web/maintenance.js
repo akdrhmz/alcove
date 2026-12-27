@@ -1,6 +1,6 @@
-import { api, closeModal, confirmDialog, render, showModal, toast } from "./app.js?v=pkg225";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg225";
-import { icon } from "/icons.js?v=pkg225";
+import { api, closeModal, confirmDialog, render, showModal, toast } from "./app.js?v=pkg226";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg226";
+import { icon } from "/icons.js?v=pkg226";
 
 // Preserve disclosure state across silent/auto refreshes.
 const openMaintDetails = new Set();

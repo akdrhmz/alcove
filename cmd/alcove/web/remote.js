@@ -1,9 +1,9 @@
-import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg225";
-import { openCtxMenu, openWin } from "./desktop.js?v=pkg225";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg225";
-import { openInstallModal } from "./store.js?v=pkg225";
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg225";
-import { icon } from "/icons.js?v=pkg225";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg226";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg226";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg226";
+import { openInstallModal } from "./store.js?v=pkg226";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg226";
+import { icon } from "/icons.js?v=pkg226";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
