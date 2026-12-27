@@ -431,7 +431,7 @@ func (s *Server) loadBackupProvider(ctx context.Context, src backupSourceConfig)
 	}
 	switch src.Type {
 	case "backrest":
-		cfg, snaps, latest, err := s.loadBackrestAt(ctx, src.URL)
+		cfg, snaps, latest, repoErrs, err := s.loadBackrestAt(ctx, src.URL)
 		if err != nil {
 			out.Summary.Error = sanitizeBackupError(err.Error(), src)
 			return out
@@ -443,6 +443,9 @@ func (s *Server) loadBackupProvider(ctx context.Context, src backupSourceConfig)
 			sum := backrestRepoSummary{
 				ID: repo.ID, SourceID: src.ID, SourceType: src.Type, SourceName: src.Name,
 				SnapshotCount: len(snaps[repo.ID]),
+			}
+			if rerr := repoErrs[repo.ID]; rerr != "" {
+				sum.Error = sanitizeBackupError(rerr, src)
 			}
 			out.Summary.SnapshotCount += len(snaps[repo.ID])
 			if snap, ok := latest[repo.ID]; ok && !snap.time.IsZero() {
@@ -661,7 +664,7 @@ func (s *Server) resolveRestoreSource(ctx context.Context, sourceID, repoID, sna
 	repoID = strings.TrimSpace(repoID)
 	snapshotID = strings.TrimSpace(snapshotID)
 	if sourceID == "" {
-		cfg, _, _, err := s.loadBackrest(ctx)
+		cfg, _, _, _, err := s.loadBackrest(ctx)
 		if err != nil {
 			return restoreSourceInfo{}, http.StatusBadRequest, err
 		}
@@ -687,7 +690,7 @@ func (s *Server) resolveRestoreSource(ctx context.Context, sourceID, repoID, sna
 	}
 	switch src.Type {
 	case "backrest":
-		cfg, _, _, err := s.loadBackrestAt(ctx, src.URL)
+		cfg, _, _, _, err := s.loadBackrestAt(ctx, src.URL)
 		if err != nil {
 			return restoreSourceInfo{}, http.StatusBadRequest, err
 		}

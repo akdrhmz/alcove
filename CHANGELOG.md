@@ -2,6 +2,12 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.58 — 28 Aralık 2026
+
+- **Hatalar artık gizlenmiyor:** Güncelleme sayacı bir denetim okunamadığında 0 yerine uyarı gösteriyor; sunucuya ulaşılamadığı üst çubukta "Bağlantı koptu" olarak beliriyor; yedek durumunda okunamayan depolar ve eksik kapsam nedeniyle birlikte yazılıyor.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.57 — 28 Aralık 2026
 
 - **Güncelleme Merkezi artık hataları gizlemiyor:** Bir denetim kaynağı okunamazsa başlık "Her şey güncel" göstermiyor; okunamayan bölümler yazılıyor ve rozetler "Okunamadı" oluyor. Kısmi imaj taraması ve otomatik tarama hataları da görünür durumda.

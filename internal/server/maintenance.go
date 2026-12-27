@@ -70,6 +70,7 @@ type backrestRepoSummary struct {
 	SourceName    string `json:"source_name,omitempty"`
 	LatestAt      string `json:"latest_at,omitempty"`
 	SnapshotCount int    `json:"snapshot_count"`
+	Error         string `json:"error,omitempty"`
 }
 
 type backupMount struct {
@@ -120,6 +121,7 @@ type restoreRecord struct {
 type backupOverview struct {
 	Configured       bool                  `json:"configured"`
 	Error            string                `json:"error,omitempty"`
+	Warnings         []string              `json:"warnings,omitempty"`
 	Sources          []backupSourceSummary `json:"sources"`
 	Repos            []backrestRepoSummary `json:"repos"`
 	LastRestore      *restoreRecord        `json:"last_restore,omitempty"`
@@ -268,20 +270,22 @@ func (s *Server) backrestCallURL(ctx context.Context, baseURL, method string, in
 	return nil
 }
 
-func (s *Server) loadBackrest(ctx context.Context) (backrestConfig, map[string][]backrestSnapshot, map[string]backrestSnapshot, error) {
+func (s *Server) loadBackrest(ctx context.Context) (backrestConfig, map[string][]backrestSnapshot, map[string]backrestSnapshot, map[string]string, error) {
 	return s.loadBackrestAt(ctx, s.cfg.BackrestURL)
 }
 
-func (s *Server) loadBackrestAt(ctx context.Context, baseURL string) (backrestConfig, map[string][]backrestSnapshot, map[string]backrestSnapshot, error) {
+func (s *Server) loadBackrestAt(ctx context.Context, baseURL string) (backrestConfig, map[string][]backrestSnapshot, map[string]backrestSnapshot, map[string]string, error) {
 	var cfg backrestConfig
 	if err := s.backrestCallURL(ctx, baseURL, "GetConfig", struct{}{}, &cfg); err != nil {
-		return cfg, nil, nil, err
+		return cfg, nil, nil, nil, err
 	}
 	snaps := map[string][]backrestSnapshot{}
 	latest := map[string]backrestSnapshot{}
+	repoErrs := map[string]string{}
 	type repoSnaps struct {
 		id    string
 		snaps []backrestSnapshot
+		err   string
 	}
 	// Backrest ListSnapshots walks the remote repository; two repos can take
 	// ~10 s each. Query them concurrently so the maintenance page is not
@@ -297,7 +301,9 @@ func (s *Server) loadBackrestAt(ctx context.Context, baseURL string) (backrestCo
 				Snapshots []backrestSnapshot `json:"snapshots"`
 			}
 			if err := s.backrestCallURL(ctx, baseURL, "ListSnapshots", map[string]string{"repoId": repo.ID}, &res); err != nil {
-				// A single unavailable repo must not hide the other repo's real state.
+				// A single unavailable repo must not hide the other repo's real state,
+				// but the failure must reach the overview instead of looking empty.
+				ch <- repoSnaps{id: repo.ID, err: err.Error()}
 				return
 			}
 			for i := range res.Snapshots {
@@ -315,12 +321,16 @@ func (s *Server) loadBackrestAt(ctx context.Context, baseURL string) (backrestCo
 		close(ch)
 	}()
 	for result := range ch {
+		if result.err != "" {
+			repoErrs[result.id] = result.err
+			continue
+		}
 		snaps[result.id] = result.snaps
 		if len(result.snaps) > 0 {
 			latest[result.id] = result.snaps[0]
 		}
 	}
-	return cfg, snaps, latest, nil
+	return cfg, snaps, latest, repoErrs, nil
 }
 
 func pathWithin(planPath, source string) bool {
@@ -595,9 +605,24 @@ func (s *Server) buildBackupOverview(ctx context.Context) backupOverview {
 		if enabled == 0 {
 			res.Error = "Yedek kaynağı tanımlı değil; Kaynaklar sekmesinden ekleyin."
 		}
+		for _, r := range res.Repos {
+			if r.Error != "" {
+				label := r.SourceName
+				if label != "" {
+					label += " / "
+				}
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s%s: %s", label, r.ID, r.Error))
+			}
+		}
 	}
-	stacks, _ := s.compose.ListStacks(ctx)
-	containers, _ := s.docker.Containers(ctx)
+	stacks, stErr := s.compose.ListStacks(ctx)
+	if stErr != nil {
+		res.Warnings = append(res.Warnings, "Uygulama listesi okunamadı; kapsam eksik görünebilir: "+stErr.Error())
+	}
+	containers, ctErr := s.docker.Containers(ctx)
+	if ctErr != nil {
+		res.Warnings = append(res.Warnings, "Konteynerler okunamadı; veri bağlamaları eksik görünebilir: "+ctErr.Error())
+	}
 	containerByStack := map[string][]docker.Container{}
 	for _, c := range containers {
 		if c.ComposeProject != "" {

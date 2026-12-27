@@ -1,6 +1,6 @@
-import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg226";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg226";
-import { icon } from "/icons.js?v=pkg226";
+import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg227";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg227";
+import { icon } from "/icons.js?v=pkg227";
 
 const SECTIONS = [
   ['alcove', 'Alcove', 'download'],
@@ -153,6 +153,24 @@ function sectionError(center, id) {
 
 function sectionWarn(center, id) {
   return sectionError(center, id) || (id === 'images' && imagePartialErrors(center) > 0);
+}
+
+// True when at least one update source could not be checked (or the last
+// automatic scan failed). Used by the dock/topbar indicator and notifications.
+export function updateCenterIssue() {
+  const c = state.updateCenter;
+  if (c) {
+    if (SECTIONS.some(([id]) => sectionError(c, id))) return true;
+    if (state.updateScan?.last_error) return true;
+    return false;
+  }
+  if (state.updateCenterError) return true;
+  const hc = state.updateCheck;
+  if (hc?.error && !String(hc.error).includes('404')) return true;
+  if (state.serverUpdates?.error) return true;
+  const img = state.imageUpdates;
+  if (img?.error) return true;
+  return (img?.items || []).some((it) => it.error && !it.update_available);
 }
 
 function sectionCount(center, id) {

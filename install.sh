@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="${ALCOVE_REPO:-akdrhmz/alcove}"
-RELEASE_TAG="v0.1.57"
+RELEASE_TAG="v0.1.58"
 PORT="8080"
 BUILD_LOCAL=0
 USER_MODE=0

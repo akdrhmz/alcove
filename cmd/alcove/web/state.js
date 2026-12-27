@@ -1,4 +1,4 @@
-import { icon } from "/icons.js?v=pkg226";
+import { icon } from "/icons.js?v=pkg227";
 
 const loadedIconURLs = new Set();
 
@@ -352,6 +352,7 @@ const state = {
   engine: null,
   containers: [],
   containersErr: '',
+  apiOffline: false,
   stacks: [],
   stacksDir: '',
   catalog: [],
@@ -529,6 +530,7 @@ function resetSessionData() {
   state.engine = null;
   state.containers = [];
   state.containersErr = '';
+  state.apiOffline = false;
   state.stacks = [];
   state.stacksDir = '';
   state.catalog = [];

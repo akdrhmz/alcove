@@ -1,14 +1,14 @@
-import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg226";
-import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg226";
-import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg226";
-import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg226";
-import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg226";
-import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg226";
-import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg226";
-import { bindSecurityEvents } from "./security.js?v=pkg226";
-import { bindUpdateCenterEvents, updateCenterCount } from "./updates.js?v=pkg226";
-import { icon } from "/icons.js?v=pkg226";
-import { initExtraI18n } from "./localize.js?v=pkg226";
+import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg227";
+import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg227";
+import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg227";
+import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg227";
+import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg227";
+import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg227";
+import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg227";
+import { bindSecurityEvents } from "./security.js?v=pkg227";
+import { bindUpdateCenterEvents, updateCenterCount, updateCenterIssue } from "./updates.js?v=pkg227";
+import { icon } from "/icons.js?v=pkg227";
+import { initExtraI18n } from "./localize.js?v=pkg227";
 
 // NPM sends unauthenticated browser requests here with ?rd=<original URL>.
 // Only return to the current host or the configured parent cookie domain
@@ -311,12 +311,16 @@ async function loadCoreData(refreshCatalog = false) {
   if (jobsRes.status === 'fulfilled') state.jobs = jobsRes.value.items || [];
   if (npmRes.status === 'fulfilled' && npmRes.value) state.npmStatus = npmRes.value;
   if (updRes.status === 'fulfilled' && updRes.value) state.serverUpdates = updRes.value;
+  else if (admin) state.serverUpdates = { count: 0, packages: [], error: updRes.status === 'rejected' ? (updRes.reason?.message || 'sunucu güncellemeleri okunamadı') : 'sunucu güncellemeleri okunamadı' };
   if (admin && !updateCheckLoaded) {
     updateCheckLoaded = true;
     api('/api/system/update-check').then((v) => {
       state.updateCheck = v || null;
       render();
-    }).catch(() => {});
+    }).catch((err) => {
+      state.updateCheck = { error: err?.message || 'güncelleme bilgisi alınamadı' };
+      render();
+    });
   }
   if (admin) {
     loadFilesMeta().catch(() => {});
@@ -698,7 +702,8 @@ function render() {
   const problemCount = unhealthyContainers.length;
   const catalogUpdates = (state.stacks || []).filter((st) => st.update_available).length;
   const updateCount = state.isAdmin ? updateCenterCount() : 0;
-  const hasAlert = !eng.available || (h.cpu_pct || 0) >= 85 || (h.mem_pct || 0) >= 85 || ((h.disks?.[0]?.used_pct) || 0) >= 88 || ((state.serverUpdates?.count || 0) > 0) || !!state.serverUpdates?.reboot_required || ((state.imageUpdates?.updates || 0) > 0) || catalogUpdates > 0 || updateCount > 0 || problemCount > 0;
+  const updateIssue = state.isAdmin && updateCenterIssue();
+  const hasAlert = !!state.apiOffline || !eng.available || (h.cpu_pct || 0) >= 85 || (h.mem_pct || 0) >= 85 || ((h.disks?.[0]?.used_pct) || 0) >= 88 || ((state.serverUpdates?.count || 0) > 0) || !!state.serverUpdates?.reboot_required || ((state.imageUpdates?.updates || 0) > 0) || catalogUpdates > 0 || updateCount > 0 || updateIssue || problemCount > 0;
   const mobile = window.matchMedia('(max-width: 760px)').matches;
   const desktopScroll = document.getElementById('desktop-canvas')?.scrollTop || 0;
   const previousFiles = document.querySelector('.files-layout');
@@ -738,6 +743,7 @@ function render() {
         <button class="topbar-brand" id="btn-app-menu" title="Uygulama Menüsü">
           ${icon('logo', 18)} <span>Alcove</span> ${icon('chevronDown', 13)}
         </button>
+        ${state.apiOffline ? `<button class="status-chip" data-open-win="updatecenter" title="Sunucuya ulaşılamıyor; veriler son başarılı taramadan"><span class="dot err"></span><span>Bağlantı koptu</span></button>` : ''}
         ${state.isAdmin ? `<button class="status-chip" data-open-win="docker" aria-label="${esc(eng.available ? `${eng.runtime || 'Docker'} · ${runningCnt}/${state.containers.length}` : 'Çevrimdışı')}" title="${esc(eng.socket || eng.error || '')}">
           <span class="dot ${eng.available ? 'ok' : 'err'}"></span>
           <span>${esc(eng.available ? `${eng.runtime || 'Docker'} · ${runningCnt}/${state.containers.length}` : 'Çevrimdışı')}</span>
@@ -760,7 +766,7 @@ function render() {
         ${state.isAdmin ? `<button class="status-chip mono" id="live-stat-pill" data-open-win="system">
           CPU ${(h.cpu_pct || 0).toFixed(0)}% · RAM ${(h.mem_pct || 0).toFixed(0)}%${h.temp_c ? ` · ${h.temp_c.toFixed(0)}°C` : ''}
         </button>
-        ${updateCount > 0 ? `<button class="status-chip topbar-update-chip" data-open-win="updatecenter" title="Güncelleme Merkezi" aria-label="${updateCount} güncelleme">${icon('download', 13)} <span class="upd-chip-n">${updateCount}</span><span class="upd-chip-word">güncelleme</span></button>` : ''}
+        ${updateCount > 0 ? `<button class="status-chip topbar-update-chip" data-open-win="updatecenter" title="Güncelleme Merkezi" aria-label="${updateCount} güncelleme">${icon('download', 13)} <span class="upd-chip-n">${updateCount}</span><span class="upd-chip-word">güncelleme</span></button>` : (updateIssue ? `<button class="status-chip topbar-update-chip" data-open-win="updatecenter" title="Güncelleme denetimlerinin bir kısmı yapılamadı" aria-label="Güncelleme denetimi yapılamadı">${icon('info', 13)} <span class="upd-chip-word">denetlenemedi</span></button>` : '')}
         <button class="${jobsPillClass(allJobs())}" id="btn-jobs" aria-expanded="${state.jobsOpen}" title="İşlem & İlerleme Merkezi">
           ${renderJobsPillInner(allJobs())}
         </button>

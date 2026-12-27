@@ -1,11 +1,11 @@
-import { api, closeModal, confirmDialog, dropLocalSession, loadCoreData, lockScreen, render, showModal, showRecoveryCodesModal, toast } from "./app.js?v=pkg226";
-import { $wpLayer, deleteCustomWidget, normalizeIdList, normalizeWidgetIdList, openWidgetModal, openWin, stopPolling, toggleDesktopEdit } from "./desktop.js?v=pkg226";
-import { applyFilesIconSizeCSS, openSharesManagerModal } from "./files.js?v=pkg226";
-import { disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, openSSHHostsModal } from "./remote.js?v=pkg226";
-import { THEME_PRESETS, WALLPAPERS, esc, isWinVisible, normalizeDockIds, runtime, state, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg226";
-import { icon } from "/icons.js?v=pkg226";
-import { bindUsersEvents, loadUsers, renderUsersPanel } from "./users.js?v=pkg226";
-import { bindMaintenanceEvents, renderMaintenancePanel } from "./maintenance.js?v=pkg226";
+import { api, closeModal, confirmDialog, dropLocalSession, loadCoreData, lockScreen, render, showModal, showRecoveryCodesModal, toast } from "./app.js?v=pkg227";
+import { $wpLayer, deleteCustomWidget, normalizeIdList, normalizeWidgetIdList, openWidgetModal, openWin, stopPolling, toggleDesktopEdit } from "./desktop.js?v=pkg227";
+import { applyFilesIconSizeCSS, openSharesManagerModal } from "./files.js?v=pkg227";
+import { disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, openSSHHostsModal } from "./remote.js?v=pkg227";
+import { THEME_PRESETS, WALLPAPERS, esc, isWinVisible, normalizeDockIds, runtime, state, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg227";
+import { icon } from "/icons.js?v=pkg227";
+import { bindUsersEvents, loadUsers, renderUsersPanel } from "./users.js?v=pkg227";
+import { bindMaintenanceEvents, renderMaintenancePanel } from "./maintenance.js?v=pkg227";
 
 function settingSwitch(id, checked, onLabel, offLabel) {
   return `<button type="button" class="setting-switch" role="switch" aria-checked="${checked ? 'true' : 'false'}" id="${id}">

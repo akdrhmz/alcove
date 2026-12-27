@@ -1,6 +1,6 @@
-import { api, closeModal, confirmDialog, render, showModal, toast } from "./app.js?v=pkg226";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg226";
-import { icon } from "/icons.js?v=pkg226";
+import { api, closeModal, confirmDialog, render, showModal, toast } from "./app.js?v=pkg227";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg227";
+import { icon } from "/icons.js?v=pkg227";
 
 // Preserve disclosure state across silent/auto refreshes.
 const openMaintDetails = new Set();
@@ -30,7 +30,7 @@ function maintTabCount(id, m) {
   const b = m.backup || {};
   if (id === 'backup') {
     const n = (b.apps || []).length;
-    const warn = !!(b.error || (b.missing_count || 0) > 0 || (b.sources || []).some((src) => src.enabled && !src.ok));
+    const warn = !!(b.error || (b.warnings || []).length || (b.repos || []).some((r) => r.error) || (b.missing_count || 0) > 0 || (b.sources || []).some((src) => src.enabled && !src.ok));
     return n ? { n, warn } : null;
   }
   if (id === 'sources') {
@@ -75,6 +75,8 @@ function renderBackupSection(m) {
   const enabledSources = sources.filter((s) => s.enabled);
   const healthy = enabledSources.filter((s) => s.ok).length;
   const missing = b.missing_count || 0;
+  const warnings = Array.isArray(b.warnings) ? b.warnings : [];
+  const coveragePartial = warnings.length > 0;
   const sourceChips = sources.length
     ? sources.map((s) => {
       const cls = !s.enabled ? 'muted' : (s.ok ? 'ok' : 'err');
@@ -91,10 +93,10 @@ function renderBackupSection(m) {
           <strong>${enabledSources.length ? `${healthy}/${enabledSources.length} sağlıklı` : 'Tanımlı değil'}</strong>
           <span class="cell-sub">${enabledSources.length ? 'Kaynak başına durum aşağıda' : 'Kaynaklar sekmesinden ekleyin'}</span>
         </div>
-        <div class="maint-stat ${missing ? 'is-warn' : 'is-ok'}">
+        <div class="maint-stat ${missing || coveragePartial ? 'is-warn' : 'is-ok'}">
           <div class="maint-stat-head"><span class="maint-stat-ic">${icon('layers', 15)}</span><span class="cell-sub">Eksik kapsam</span></div>
-          <strong class="${missing ? 'maint-warn-text' : ''}">${missing} uygulama</strong>
-          <span class="cell-sub">${missing ? 'Verisi kanıtlanmamış uygulama var' : 'Tüm uygulama verileri kapsanıyor'}</span>
+          <strong class="${missing || coveragePartial ? 'maint-warn-text' : ''}">${missing} uygulama</strong>
+          <span class="cell-sub">${coveragePartial ? 'Bazı kaynaklar okunamadı; kapsam doğrulanamadı' : (missing ? 'Verisi kanıtlanmamış uygulama var' : 'Tüm uygulama verileri kapsanıyor')}</span>
         </div>
         <div class="maint-stat ${b.last_restore ? 'is-ok' : 'is-muted'}">
           <div class="maint-stat-head"><span class="maint-stat-ic">${icon('download', 15)}</span><span class="cell-sub">Son başarılı geri yükleme</span></div>
@@ -104,8 +106,9 @@ function renderBackupSection(m) {
       </div>
       ${b.error ? `<div class="maint-note maint-note-warn">${icon('info', 14)} ${esc(b.error)}</div>` : ''}
       ${sourceErrors.map((s) => `<div class="maint-note maint-note-warn">${icon('info', 14)} ${esc(s.name)}: ${esc(s.error)}</div>`).join('')}
+      ${warnings.map((w) => `<div class="maint-note maint-note-warn">${icon('info', 14)} ${esc(w)}</div>`).join('')}
       <div class="maint-source-row">${sourceChips}</div>
-      ${repos.length ? `<div class="maint-repos">${repos.map((r) => `<span class="maint-repo"><strong>${esc(r.source_name || r.id)}</strong>${r.source_name ? ` / ${esc(r.id)}` : ''} · ${r.snapshot_count || 0} snapshot</span>`).join('')}</div>` : ''}
+      ${repos.length ? `<div class="maint-repos">${repos.map((r) => `<span class="maint-repo" ${r.error ? `title="${esc(r.error)}"` : ''}><strong>${esc(r.source_name || r.id)}</strong>${r.source_name ? ` / ${esc(r.id)}` : ''} · ${r.error ? 'depo okunamadı' : `${r.snapshot_count || 0} snapshot`}</span>`).join('')}</div>` : ''}
       <details class="maint-disclosure" ${detailKey('backup-info')}${detailOpenAttr('backup-info')}>
         <summary>Kapsam nasıl hesaplanır?</summary>
         <p class="cell-sub maint-copy">${esc(b.completeness_note || '')}</p>

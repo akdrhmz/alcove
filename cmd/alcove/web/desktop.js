@@ -1,14 +1,14 @@
-import { allJobs, api, bindJobsPopEvents, closeModal, confirmDialog, copyText, dropLocalSession, loadCoreData, lockScreen, logoutOnServer, pollJobsNow, releaseBackGuard, render, showModal, syncBackGuard, toast, updateJobsUI } from "./app.js?v=pkg226";
-import { containerCtxItems, loadResources, openLogsModal, patchSystemWindow, renderDockerWindow, renderSystemWindow } from "./docker.js?v=pkg226";
-import { loadFiles, loadFilesMeta, renderFilesWindow } from "./files.js?v=pkg226";
-import { connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, renderTerminalWindow, renderVncWindow } from "./remote.js?v=pkg226";
-import { persistPrefs, renderSettingsWindow } from "./settings.js?v=pkg226";
-import { renderSecurityWindow } from "./security.js?v=pkg226";
-import { loadUpdateCenter, renderUpdateCenterWindow, updateCenterCount } from "./updates.js?v=pkg226";
-import { $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, fmtBytes, fmtRate, fmtUptime, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resolveDockLayout, runtime, safeHttpURL, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg226";
-import { loadStore, openInstallModal, renderStoreWindow } from "./store.js?v=pkg226";
-import { readAvatarFile } from "./avatar-utils.js?v=pkg226";
-import { guessContainerMeta, icon } from "/icons.js?v=pkg226";
+import { allJobs, api, bindJobsPopEvents, closeModal, confirmDialog, copyText, dropLocalSession, loadCoreData, lockScreen, logoutOnServer, pollJobsNow, releaseBackGuard, render, showModal, syncBackGuard, toast, updateJobsUI } from "./app.js?v=pkg227";
+import { containerCtxItems, loadResources, openLogsModal, patchSystemWindow, renderDockerWindow, renderSystemWindow } from "./docker.js?v=pkg227";
+import { loadFiles, loadFilesMeta, renderFilesWindow } from "./files.js?v=pkg227";
+import { connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, renderTerminalWindow, renderVncWindow } from "./remote.js?v=pkg227";
+import { persistPrefs, renderSettingsWindow } from "./settings.js?v=pkg227";
+import { renderSecurityWindow } from "./security.js?v=pkg227";
+import { loadUpdateCenter, renderUpdateCenterWindow, updateCenterCount, updateCenterIssue } from "./updates.js?v=pkg227";
+import { $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, fmtBytes, fmtRate, fmtUptime, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resolveDockLayout, runtime, safeHttpURL, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg227";
+import { loadStore, openInstallModal, renderStoreWindow } from "./store.js?v=pkg227";
+import { readAvatarFile } from "./avatar-utils.js?v=pkg227";
+import { guessContainerMeta, icon } from "/icons.js?v=pkg227";
 
 const APP_OVERRIDE_TONES = new Set(['sky', 'emerald', 'violet', 'amber', 'rose']);
 
@@ -843,6 +843,14 @@ function dockerWindowSignature() {
 
 function startPolling() {
   stopPolling();
+  const notePoll = (ok) => {
+    runtime.pollFails = ok ? 0 : (runtime.pollFails || 0) + 1;
+    const offline = runtime.pollFails >= 2;
+    if (!!state.apiOffline !== offline) {
+      state.apiOffline = offline;
+      render();
+    }
+  };
   const tick = async () => {
     if (document.hidden) return;
     if (!state.authenticated || state.locked || $modalRoot.children.length > 0) return;
@@ -852,6 +860,7 @@ function startPolling() {
     if (state.desktopEdit || ['files', 'settings', 'store', 'terminal', 'vnc', 'security', 'updatecenter'].some((id) => isWinVisible(id))) {
       // Only refresh top telemetry lightly without disrupting interactive windows or drag-drop
       const sysRes = await api('/api/system').catch(() => null);
+      notePoll(!!sysRes);
       if (sysRes) { state.system = sysRes.host; state.engine = sysRes.engine; updateTopbarLive(); }
       return;
     }
@@ -864,6 +873,7 @@ function startPolling() {
       api('/api/containers').catch(() => null),
       needStacks ? api('/api/stacks').catch(() => null) : Promise.resolve(null),
     ]);
+    notePoll(!!(sysRes && cRes));
     if (sysRes) { state.system = sysRes.host; state.engine = sysRes.engine; }
     if (cRes) { state.containers = cRes.items || []; state.containersErr = cRes.error || ''; }
     if (stRes) { state.stacks = stRes.items || []; state.stacksError = false; state.stacksDir = stRes.stacks_dir || ''; }
@@ -1194,6 +1204,8 @@ function renderNotifCenter() {
   const h = state.system || {};
   const eng = state.engine || {};
   const alerts = [];
+  if (state.apiOffline) alerts.push({ msg: 'Sunucuya ulaşılamıyor; gösterilen veriler son başarılı taramadan', kind: 'err' });
+  if (state.isAdmin && updateCenterIssue()) alerts.push({ msg: 'Güncelleme denetimlerinin bir kısmı yapılamadı', kind: 'warn', go: 'updatecenter', sub: 'Güncelleme Merkezi' });
   if (!eng.available) alerts.push({ msg: 'Konteyner motoru soketine erişilemiyor', kind: 'err' });
   if ((h.cpu_pct || 0) >= 85) alerts.push({ msg: `Yüksek CPU kullanımı: %${h.cpu_pct.toFixed(0)}`, kind: 'warn' });
   if ((h.mem_pct || 0) >= 85) alerts.push({ msg: `Yüksek RAM kullanımı: %${h.mem_pct.toFixed(0)}`, kind: 'warn' });
@@ -1229,8 +1241,9 @@ function renderControlCenter() {
   const name = state.displayName || state.username || 'Hesabım';
   const roleLabel = admin ? 'Yönetici' : 'Aile üyesi';
   const updateCount = admin ? updateCenterCount() : 0;
+  const updateIssue = admin && updateCenterIssue();
   const tiles = [];
-  if (admin) tiles.push({ act: 'update', ic: 'download', title: 'Güncellemeler', sub: updateCount ? `${updateCount} güncelleme` : 'Her şey güncel', badge: updateCount });
+  if (admin) tiles.push({ act: 'update', ic: updateIssue && !updateCount ? 'info' : 'download', title: 'Güncellemeler', sub: updateCount ? `${updateCount} güncelleme` : (updateIssue ? 'Denetlenemedi' : 'Her şey güncel'), badge: updateCount || (updateIssue ? '!' : 0) });
   if (admin) tiles.push({ act: 'widget', ic: 'plus', title: 'Widget ekle', sub: 'Kart ekle' });
   if (admin) tiles.push({ act: 'edit', ic: 'columns', title: 'Düzenle', sub: 'Masaüstü sırası' });
   if (admin) tiles.push({ act: 'dockedit', ic: 'layers', title: 'Dock', sub: 'Dock sırası' });
