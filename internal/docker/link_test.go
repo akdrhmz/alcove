@@ -137,20 +137,28 @@ func TestExternalLink(t *testing.T) {
 	if err != nil || len(files) != 0 {
 		t.Fatal(files, err)
 	}
-	// A linked project removed from Docker (no containers left) must lose its
-	// store link automatically on the next stack listing.
+	// A linked project with no containers left (e.g. after `compose down`)
+	// must NOT auto-prune its store link; it remains reported as "missing" so
+	// the admin can start it back up or explicitly unlink it.
 	relinked := get()
 	if err := cm.Link(ctx, st.Name, relinked.Selection, o); err != nil {
 		t.Fatal(err)
 	}
 	mode.Store("gone")
 	rows, err := cm.ListStacks(ctx)
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("gone project link was not pruned: %+v %v", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Install == nil || !rows[0].Install.External || rows[0].Install.Status != "missing" {
+		t.Fatalf("gone project link should stay as missing: %+v %v", rows, err)
+	}
+	files, err = os.ReadDir(root)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("link receipt should stay on disk until unlinked: %v %v", files, err)
+	}
+	if err := cm.Unlink(st.Name, rows[0].Install.ID); err != nil {
+		t.Fatalf("explicit unlink failed: %v", err)
 	}
 	files, err = os.ReadDir(root)
 	if err != nil || len(files) != 0 {
-		t.Fatalf("stale link receipt left on disk: %v %v", files, err)
+		t.Fatalf("unlinked receipt left on disk: %v %v", files, err)
 	}
 }
 

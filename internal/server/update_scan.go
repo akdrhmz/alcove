@@ -158,13 +158,13 @@ func (s *Server) handleSaveUpdateScanSettings(w http.ResponseWriter, r *http.Req
 	default:
 		s.scanNextAt = now.Add(time.Duration(iv) * time.Minute)
 	}
-	cfg := s.scanCfg
-	s.scanMu.Unlock()
-	if err := s.saveUpdateScanConfig(cfg); err != nil {
-		s.scanMu.Lock()
+	err := s.saveUpdateScanConfig(s.scanCfg)
+	if err != nil {
 		s.scanCfg = prevCfg
 		s.scanNextAt = prevNext
-		s.scanMu.Unlock()
+	}
+	s.scanMu.Unlock()
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "tarama ayarı kaydedilemedi")
 		return
 	}
@@ -208,13 +208,16 @@ func (s *Server) runAutoUpdateScan(ctx context.Context) {
 	s.pkgUpdateMu.Unlock()
 	_ = s.refreshImageUpdates(scanCtx, true)
 
+	if ctx.Err() != nil {
+		return
+	}
 	now := time.Now()
 	s.scanMu.Lock()
 	s.scanLastAt = now
-	cfg := s.scanCfg
+	s.scanCfg.LastScanAt = now.UTC().Format(time.RFC3339)
+	err := s.saveUpdateScanConfig(s.scanCfg)
 	s.scanMu.Unlock()
-	cfg.LastScanAt = now.UTC().Format(time.RFC3339)
-	if err := s.saveUpdateScanConfig(cfg); err != nil {
+	if err != nil {
 		log.Printf("alcove: tarama zamanı kaydedilemedi: %v", err)
 	}
 }

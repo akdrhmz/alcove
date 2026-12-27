@@ -295,7 +295,7 @@ func TestFamilyMemberServerAuthorization(t *testing.T) {
 func TestFamilyMemberFolderExclusion(t *testing.T) {
 	srv, h := newTestServer(t)
 	root := srv.cfg.FilesRoot
-	for _, dir := range []string{"Belgeler/Faturalar", "Belgeler/İŞKUR"} {
+	for _, dir := range []string{"Belgeler/Faturalar", "Belgeler/İzinler"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -303,7 +303,7 @@ func TestFamilyMemberFolderExclusion(t *testing.T) {
 	filesToWrite := map[string]string{
 		"Belgeler/direct.txt":            "dogrudan",
 		"Belgeler/Faturalar/gorunen.txt": "gorunen",
-		"Belgeler/İŞKUR/gizli.txt":       "gizli",
+		"Belgeler/İzinler/gizli.txt":     "gizli",
 	}
 	for rel, body := range filesToWrite {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(body), 0o644); err != nil {
@@ -324,7 +324,7 @@ func TestFamilyMemberFolderExclusion(t *testing.T) {
 
 	code, raw = admin.do(t, http.MethodPost, "/api/users", map[string]any{
 		"username": "pelin", "password": "pelin-pass-1",
-		"folders": []string{"Belgeler", "!Belgeler/İŞKUR"}, "apps": []string{},
+		"folders": []string{"Belgeler", "!Belgeler/İzinler"}, "apps": []string{},
 	})
 	if code != http.StatusCreated {
 		t.Fatalf("create member: %d %s", code, raw)
@@ -339,18 +339,18 @@ func TestFamilyMemberFolderExclusion(t *testing.T) {
 	}
 
 	code, raw = member.do(t, http.MethodGet, "/api/files?path=Belgeler", nil)
-	if code != http.StatusOK || !bytes.Contains(raw, []byte("Faturalar")) || !bytes.Contains(raw, []byte("direct.txt")) || bytes.Contains(raw, []byte("İŞKUR")) {
+	if code != http.StatusOK || !bytes.Contains(raw, []byte("Faturalar")) || !bytes.Contains(raw, []byte("direct.txt")) || bytes.Contains(raw, []byte("İzinler")) {
 		t.Fatalf("excluded child leaked in listing: %d %s", code, raw)
 	}
 	code, raw = member.do(t, http.MethodGet, "/api/files/download?path=Belgeler/Faturalar/gorunen.txt", nil)
 	if code != http.StatusOK || !bytes.Contains(raw, []byte("gorunen")) {
 		t.Fatalf("allowed file download: %d %s", code, raw)
 	}
-	code, raw = member.do(t, http.MethodGet, "/api/files/download?path=Belgeler/İŞKUR/gizli.txt", nil)
+	code, raw = member.do(t, http.MethodGet, "/api/files/download?path=Belgeler/İzinler/gizli.txt", nil)
 	if code != http.StatusForbidden {
 		t.Fatalf("excluded file download expected 403, got %d %s", code, raw)
 	}
-	code, raw = member.do(t, http.MethodGet, "/api/files?path=Belgeler/%C4%B0%C5%9EKUR", nil)
+	code, raw = member.do(t, http.MethodGet, "/api/files?path=Belgeler/%C4%B0zinler", nil)
 	if code != http.StatusForbidden {
 		t.Fatalf("excluded folder listing expected 403, got %d %s", code, raw)
 	}

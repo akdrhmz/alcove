@@ -27,7 +27,7 @@ type HostSecurityStatus struct {
 	Error           string          `json:"error,omitempty"`
 }
 
-var aptSimInstLine = regexp.MustCompile(`^Inst\s+(\S+)(?:\s+\[([^\]]+)\])?\s+\(([^\s]+)\s+([^\s]+)\s+\[[^\]]+\]\)`)
+var aptSimInstLine = regexp.MustCompile(`^Inst\s+(\S+)(?:\s+\[([^\]]+)\])?\s+\(([^\s]+)\s+(.+?)\s+\[[^\]]+\]\)`)
 
 // parseAptSimulatedSecurity extracts package lines offered by a security
 // archive from `apt-get -s upgrade` output. Package names alone are not proof
@@ -44,7 +44,7 @@ func parseAptSimulatedSecurity(out string) []PackageUpdate {
 		if m == nil {
 			continue
 		}
-		repo := m[4]
+		repo := strings.TrimSpace(m[4])
 		if !strings.Contains(strings.ToLower(repo), "security") {
 			continue
 		}

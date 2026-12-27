@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,6 +223,98 @@ func TestServeProxyDialFailureReturns502(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("expected 502 on dial failure, got %d", rec.Code)
 	}
+	if strings.Contains(rec.Body.String(), closedAddr) || strings.Contains(rec.Body.String(), "connection refused") {
+		t.Fatalf("502 error leaked internal dial details: %q", rec.Body.String())
+	}
+}
+
+func TestServeProxyBlocksLinkLocalAndNonRFB(t *testing.T) {
+	// 1. Link-local / cloud metadata IP must be blocked with 403.
+	req := httptest.NewRequest("GET", "/api/vnc/ws", nil)
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	rec := httptest.NewRecorder()
+	ServeProxy(rec, req, "169.254.169.254:5900")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for link-local IP, got %d", rec.Code)
+	}
+
+	// 2. Non-RFB server (e.g. SSH banner) must be rejected with 502 before WS upgrade.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Write([]byte("SSH-2.0-OpenSSH_9.0\r\n"))
+	}()
+	rec2 := httptest.NewRecorder()
+	ServeProxy(rec2, req, ln.Addr().String())
+	if rec2.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 for non-RFB banner, got %d", rec2.Code)
+	}
+}
+
+func TestServeProxyClosesWhenSessionRevoked(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Write([]byte("RFB 003.008\n"))
+		_, _ = io.Copy(io.Discard, c)
+	}()
+
+	var valid atomic.Bool
+	valid.Store(true)
+	handlerDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		ServeProxy(w, r, ln.Addr().String(), valid.Load)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	wsKey := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef"))
+	req := "GET /api/vnc/ws HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + wsKey + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, &http.Request{Method: "GET"})
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("handshake: %v %v", resp, err)
+	}
+	_, _, greeting, err := ws.ReadFrame(br, maxWSFrameBytes, false)
+	if err != nil || string(greeting) != "RFB 003.008\n" {
+		t.Fatalf("greeting: %q %v", greeting, err)
+	}
+
+	// Revoke session and verify ServeProxy tears down within ~2s.
+	valid.Store(false)
+	select {
+	case <-handlerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ServeProxy did not terminate after validFn returned false")
+	}
 }
 
 func TestWriteWSFrame64BitHeader(t *testing.T) {
@@ -246,5 +339,11 @@ func TestDetectLocalVNCNoPanic(t *testing.T) {
 		if !ep.Auto || ep.Protocol != "vnc" || !strings.HasPrefix(ep.URL, "vnc://127.0.0.1:") {
 			t.Fatalf("unexpected local endpoint: %+v", ep)
 		}
+	}
+}
+
+func TestVNCReadTimeoutMargin(t *testing.T) {
+	if wsReadTimeout <= 60*time.Second {
+		t.Fatalf("wsReadTimeout=%v should exceed 60s background-tab/proxy margin", wsReadTimeout)
 	}
 }

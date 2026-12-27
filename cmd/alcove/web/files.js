@@ -1,11 +1,11 @@
-import { api, choiceDialog, closeModal, confirmDialog, dropLocalSession, pollJobsNow, promptDialog, render, showModal, startFastJobPoll, toast, trimLocalJobs, updateJobsUI } from "./app.js?v=pkg217";
-import { deleteCloudRemote, openAddCloudModal, openCloudManagerModal, openEditCloudModal, openOpenlistVisibilityModal, renameCloudRemote } from "./cloud.js?v=pkg217";
-import { openCtxMenu, openWin, stopPolling } from "./desktop.js?v=pkg217";
-import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg217";
-import { persistPrefs } from "./settings.js?v=pkg217";
-import { esc, fmtBytes, fmtDate, fmtRate, isWinVisible, meterCls, runtime, state, t, uiLocale } from "./state.js?v=pkg217";
-import { fileVisualIcon, icon } from "/icons.js?v=pkg217";
-import { qrSVG } from "/qr.js";
+import { api, choiceDialog, closeModal, confirmDialog, copyText, dropLocalSession, pollJobsNow, promptDialog, render, showModal, startFastJobPoll, toast, trimLocalJobs, updateJobsUI } from "./app.js?v=pkg220";
+import { deleteCloudRemote, openAddCloudModal, openCloudManagerModal, openEditCloudModal, openOpenlistVisibilityModal, renameCloudRemote } from "./cloud.js?v=pkg220";
+import { openCtxMenu, openWin, stopPolling } from "./desktop.js?v=pkg220";
+import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg220";
+import { persistPrefs } from "./settings.js?v=pkg220";
+import { esc, fmtBytes, fmtDate, fmtRate, isWinVisible, meterCls, runtime, state, t, uiLocale } from "./state.js?v=pkg220";
+import { fileVisualIcon, icon } from "/icons.js?v=pkg220";
+import { qrSVG } from "/qr.js?v=pkg220";
 
 function toggleFilesView() {
   const view = state.filesView === 'grid' ? 'list' : 'grid';
@@ -402,6 +402,7 @@ function resetFilesState() {
   state.cloudOAuthSessionId = null;
   state.fileClipboard = null;
   state.filesSidebarOpen = false;
+  state.filesDrawerOpen = false;
   state.filesPath = '';
   state.filesListing = null;
   state.filesLoading = false;
@@ -1403,7 +1404,7 @@ function openConfirmPasswordModal(title, desc, onConfirm) {
         <div id="cpw-err" style="color:var(--err);font-size:var(--t-xs);min-height:16px"></div>
       </form>
     `,
-    `<button type="button" class="btn" id="cpw-cancel">İptal</button><button type="button" class="btn btn-danger" id="cpw-submit">${icon('trash', 14)} Kalıcı Olarak Sil</button>`
+    `<button type="button" class="btn" id="cpw-cancel">İptal</button><button type="button" class="btn btn-danger" id="cpw-submit">${icon('trash', 14)} Geri Dönüşüm Kutusuna Taşı</button>`
   );
   const inp = document.getElementById('cpw-input');
   const errEl = document.getElementById('cpw-err');
@@ -2072,7 +2073,7 @@ function bindFilesEvents() {
       !cloudMode && isDir && state.isAdmin
         ? { label: 'Terminal’de Aç', icon: 'terminal', onClick: () => { state.termTarget = 'host'; state.termCwd = absPath; disposeXterm(); disconnectTerminalWS(); openWin('terminal'); } }
         : null,
-      state.isAdmin ? { label: 'Yolu Kopyala', icon: 'copy', onClick: () => { navigator.clipboard?.writeText(absPath); toast(`Kopyalandı: ${absPath}`); } } : null,
+      state.isAdmin ? { label: 'Yolu Kopyala', icon: 'copy', onClick: () => copyText(absPath, `Kopyalandı: ${absPath}`) } : null,
       !readOnly ? { sep: true } : null,
       !cloudMode && !readOnly ? { label: 'Ad Değiştir', icon: 'edit', onClick: async () => {
         const nn = await promptDialog('Yeni ad:', name, { title: 'Ad değiştir' });
@@ -2277,7 +2278,7 @@ function bindFilesEvents() {
       { label: state.filesShowHidden ? 'Gizli Öğeleri Gizle' : 'Gizli Öğeleri Göster (Ctrl+H)', icon: 'eye', onClick: () => { state.filesShowHidden = !state.filesShowHidden; render(); } },
       { label: state.filesView === 'grid' ? 'Liste Görünümü' : 'Izgara Görünümü', icon: state.filesView === 'grid' ? 'list' : 'grid', onClick: () => toggleFilesView() },
       !cloudMode && curAbs && state.isAdmin ? { label: 'Bu Klasörde Terminal Aç', icon: 'terminal', onClick: () => { state.termTarget = 'host'; state.termCwd = curAbs; disposeXterm(); disconnectTerminalWS(); openWin('terminal'); } } : null,
-      curAbs && state.isAdmin ? { label: 'Klasör Yolunu Kopyala', icon: 'copy', onClick: () => { navigator.clipboard?.writeText(curAbs); toast(`Yol kopyalandı: ${curAbs}`); } } : null,
+      curAbs && state.isAdmin ? { label: 'Klasör Yolunu Kopyala', icon: 'copy', onClick: () => copyText(curAbs, `Yol kopyalandı: ${curAbs}`) } : null,
       { sep: true },
       { label: 'Yenile', icon: 'refresh', onClick: () => refreshCurrentFiles() },
     ]);
@@ -2453,8 +2454,7 @@ function bindFilesEvents() {
     const full = isCloudFiles()
       ? `${state.filesSource.remote}:${state.filesPath || '/'}`
       : (rootDir === '/' ? (state.filesPath ? `/${state.filesPath}` : '/') : (state.filesPath ? `${rootDir}/${state.filesPath}` : rootDir));
-    navigator.clipboard?.writeText(full);
-    toast(`Yol kopyalandı: ${full}`);
+    copyText(full, `Yol kopyalandı: ${full}`);
   });
   document.querySelectorAll('[data-fsel]').forEach((cb) => cb.addEventListener('change', () => {
     const p = cb.dataset.fsel;
@@ -2588,7 +2588,13 @@ function bindFilesEvents() {
     b.addEventListener('click', (e) => {
       const p = b.dataset.fopen;
       if (isFilesDoubleClickMode() && e.detail > 0) {
-        selectEntryOnly(b, p);
+        if (shouldUsePreviewPane()) {
+          state.filesSelected = [p];
+          selectFileForPreview(findEntry());
+        } else {
+          selectEntryOnly(b, p);
+          render();
+        }
         return;
       }
       const now = Date.now();

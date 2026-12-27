@@ -204,6 +204,10 @@ func joinFilePath(dir, name string) string {
 	return strings.ReplaceAll(dir, "\\", "/") + "/" + strings.ReplaceAll(name, "\\", "/")
 }
 
+func normalizeRelPath(raw string) string {
+	return strings.Trim(path.Clean("/"+strings.ReplaceAll(raw, "\\", "/")), "/")
+}
+
 func (s *Server) handleFilesList(w http.ResponseWriter, r *http.Request, sess store.Session) {
 	mount := r.URL.Query().Get("mount")
 	rel := r.URL.Query().Get("path")
@@ -284,16 +288,14 @@ func (s *Server) handleFilesFind(w http.ResponseWriter, r *http.Request, sess st
 		}
 		starts = memberIncludedFolders(access.Folders)
 	}
-	hits := fm.Search(starts, q, 30)
+	var skip func(rel string) bool
 	if !isAdmin {
-		kept := hits[:0]
-		for _, hit := range hits {
-			if store.MemberPathAllowed(access.Folders, hit.Path) {
-				kept = append(kept, hit)
-			}
+		folders := access.Folders
+		skip = func(rel string) bool {
+			return !s.memberPathPolicyAllows(folders, rel) || !s.memberRealPathAllowed(folders, rel)
 		}
-		hits = kept
 	}
+	hits := fm.SearchSkip(starts, q, 30, skip)
 	writeJSON(w, http.StatusOK, map[string]any{"items": hits})
 }
 
@@ -453,21 +455,152 @@ func (s *Server) handleFilesRename(w http.ResponseWriter, r *http.Request, sess 
 	if !ok {
 		return
 	}
-	newPath := joinFilePath(path.Dir(strings.ReplaceAll(body.Path, "\\", "/")), strings.TrimSpace(body.NewName))
-	if !s.requireFilePaths(w, sess, body.Mount, body.Path, newPath) {
+	if hasTraversalSegment(body.Path) {
+		writeErr(w, http.StatusBadRequest, "geçersiz dosya yolu")
 		return
 	}
-	if !s.requireFileTree(w, sess, body.Path) {
+	normPath := normalizeRelPath(body.Path)
+	parentDir := path.Dir(normPath)
+	if parentDir == "." {
+		parentDir = ""
+	}
+	newPath := joinFilePath(parentDir, strings.TrimSpace(body.NewName))
+	if !s.requireFilePaths(w, sess, body.Mount, normPath, newPath) {
 		return
 	}
-	if !systemPathsWritable(w, fm, body.Path, newPath) {
+	if !s.requireFileTree(w, sess, normPath) {
 		return
 	}
-	if err := fm.Rename(body.Path, body.NewName); err != nil {
+	if !systemPathsWritable(w, fm, normPath, newPath) {
+		return
+	}
+	if err := fm.Rename(normPath, body.NewName); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleFilesCopy(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	s.handleFilesCopyOrMove(w, r, sess, false)
+}
+
+func (s *Server) handleFilesMove(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	s.handleFilesCopyOrMove(w, r, sess, true)
+}
+
+func (s *Server) handleFilesCopyOrMove(w http.ResponseWriter, r *http.Request, sess store.Session, move bool) {
+	var body struct {
+		Paths    []string `json:"paths"`
+		Dest     string   `json:"dest"`
+		Mount    string   `json:"mount"`
+		SrcMount string   `json:"src_mount"`
+		DstMount string   `json:"dst_mount"`
+	}
+	if err := decodeJSON(w, r, &body, 64<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(body.Paths) == 0 {
+		if move {
+			writeErr(w, http.StatusBadRequest, "taşımak için en az bir öğe seçin")
+		} else {
+			writeErr(w, http.StatusBadRequest, "kopyalamak için en az bir öğe seçin")
+		}
+		return
+	}
+	if len(body.Paths) > maxBulkFileItems {
+		if move {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("tek seferde en fazla %d öğe taşınabilir", maxBulkFileItems))
+		} else {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("tek seferde en fazla %d öğe kopyalanabilir", maxBulkFileItems))
+		}
+		return
+	}
+	if hasTraversalSegment(body.Dest) {
+		writeErr(w, http.StatusBadRequest, "geçersiz hedef klasör yolu")
+		return
+	}
+	srcMount := strings.TrimSpace(body.SrcMount)
+	if srcMount == "" {
+		srcMount = strings.TrimSpace(body.Mount)
+	}
+	dstMount := strings.TrimSpace(body.DstMount)
+	if dstMount == "" {
+		dstMount = strings.TrimSpace(body.Mount)
+	}
+	var srcFM *files.Manager
+	var ok bool
+	if move {
+		srcFM, ok = s.resolveWritableFilesManager(w, r, sess, srcMount)
+	} else {
+		srcFM, ok = s.resolveFilesManager(w, srcMount)
+	}
+	if !ok {
+		return
+	}
+	dstFM, ok := s.resolveWritableFilesManager(w, r, sess, dstMount)
+	if !ok {
+		return
+	}
+	normDest := normalizeRelPath(body.Dest)
+	normPaths := make([]string, 0, len(body.Paths))
+	for _, raw := range body.Paths {
+		if hasTraversalSegment(raw) {
+			writeErr(w, http.StatusBadRequest, "geçersiz dosya yolu")
+			return
+		}
+		norm := normalizeRelPath(raw)
+		if !s.requireFilePath(w, sess, srcMount, norm) {
+			return
+		}
+		if !s.requireFileTree(w, sess, norm) {
+			return
+		}
+		dstPath := joinFilePath(normDest, path.Base(norm))
+		if !s.requireFilePath(w, sess, dstMount, dstPath) {
+			return
+		}
+		if move && !systemPathsWritable(w, srcFM, norm) {
+			return
+		}
+		if !systemPathsWritable(w, dstFM, dstPath) {
+			return
+		}
+		normPaths = append(normPaths, norm)
+	}
+	sameMount := srcFM.Root() == dstFM.Root()
+	jobKind, jobStart, jobDone := "file-copy", fmt.Sprintf("%d öğe kopyalanıyor", len(normPaths)), "%d öğe kopyalandı"
+	if move {
+		jobKind, jobStart, jobDone = "file-move", fmt.Sprintf("%d öğe taşınıyor", len(normPaths)), "%d öğe taşındı"
+	}
+	jobID := s.jobs.Start(jobKind, jobStart, normDest)
+	items := make([]files.Entry, 0, len(normPaths))
+	for _, p := range normPaths {
+		var entry files.Entry
+		var err error
+		if move {
+			if sameMount {
+				entry, err = srcFM.Move(p, normDest)
+			} else {
+				entry, err = srcFM.MoveTo(p, dstFM, normDest)
+			}
+		} else {
+			if sameMount {
+				entry, err = srcFM.Copy(p, normDest)
+			} else {
+				entry, err = srcFM.CopyTo(p, dstFM, normDest)
+			}
+		}
+		if err != nil {
+			s.jobs.Finish(jobID, "", err)
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		items = append(items, entry)
+	}
+	s.jobs.Finish(jobID, fmt.Sprintf(jobDone, len(items)), nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
 }
 
 type uploadPart struct {
@@ -537,7 +670,7 @@ func (s *Server) handleFilesUpload(w http.ResponseWriter, r *http.Request, sess 
 	for _, fhs := range r.MultipartForm.File {
 		for _, fh := range fhs {
 			base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(fh.Filename), "\\", "/"))
-			if base == "" || base == "." || base == ".." {
+			if base == "" || base == "." || base == ".." || base == "/" {
 				continue
 			}
 			if !s.requireFilePath(w, sess, mount, joinFilePath(dir, base)) {
@@ -591,7 +724,7 @@ func (s *Server) handleFilesUpload(w http.ResponseWriter, r *http.Request, sess 
 				return
 			}
 			_, statErr := os.Lstat(full)
-			exists := statErr == nil || counts[base] > 1 || used[base]
+			exists := statErr == nil || used[base]
 			if exists {
 				if mode == "skip" {
 					if !containsString(skipped, base) {

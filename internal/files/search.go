@@ -33,6 +33,13 @@ var searchSkipDirs = map[string]bool{
 // entries and dependency folders are skipped, symlinks are not followed, and
 // the walk stops at searchMaxDepth, the time budget or max hits.
 func (m *Manager) Search(starts []string, query string, max int) []SearchHit {
+	return m.SearchSkip(starts, query, max, nil)
+}
+
+// SearchSkip is Search with a predicate reporting whether a root-relative
+// forward-slash path should be excluded. Excluded directories are pruned
+// immediately with filepath.SkipDir, and excluded files never count toward max.
+func (m *Manager) SearchSkip(starts []string, query string, max int, skip func(rel string) bool) []SearchHit {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if len([]rune(q)) < 2 || max <= 0 {
 		return []SearchHit{}
@@ -47,6 +54,16 @@ func (m *Manager) Search(starts []string, query string, max int) []SearchHit {
 		info, serr := os.Stat(full)
 		if serr != nil || !info.IsDir() {
 			continue
+		}
+		if skip != nil {
+			if startRel, rerr := filepath.Rel(m.root, full); rerr == nil {
+				if startRel == "." {
+					startRel = ""
+				}
+				if skip(filepath.ToSlash(startRel)) {
+					continue
+				}
+			}
 		}
 		_ = filepath.WalkDir(full, func(path string, d fs.DirEntry, werr error) error {
 			if werr != nil {
@@ -69,14 +86,21 @@ func (m *Manager) Search(starts []string, query string, max int) []SearchHit {
 			} else if strings.HasPrefix(name, ".") {
 				return nil
 			}
-			if !strings.Contains(strings.ToLower(name), q) {
-				return nil
-			}
 			rel, rerr := filepath.Rel(m.root, path)
 			if rerr != nil {
 				return nil
 			}
-			hit := SearchHit{Path: filepath.ToSlash(rel), Name: name, IsDir: d.IsDir()}
+			relSlash := filepath.ToSlash(rel)
+			if skip != nil && skip(relSlash) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.Contains(strings.ToLower(name), q) {
+				return nil
+			}
+			hit := SearchHit{Path: relSlash, Name: name, IsDir: d.IsDir()}
 			if fi, ierr := d.Info(); ierr == nil {
 				hit.Size = fi.Size()
 			}

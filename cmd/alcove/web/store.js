@@ -1,11 +1,11 @@
-import { api, closeModal, confirmDialog, loadCoreData, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg217";
-import { customSourceId, normalizeCustomStoreSources, normalizeCustomStoreURL, persistPrefs } from "./settings.js?v=pkg217";
-import { openStackModal } from "./docker.js?v=pkg217";
-import { openWin } from "./desktop.js?v=pkg217";
-import { formatPortList, inspectComposeDevices, inspectComposePorts } from "./compose-check.js?v=pkg217";
-import { $modalRoot, appURL, esc, failedIconURLs, fmtBytes, isWinVisible, loadedIconURLs, state, t, uiLocale } from "./state.js?v=pkg217";
-import { collectionMeta, collectionsFor, groupApps, guides, newestIndex, storeCandidates, storeMatcher } from "/discovery.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, confirmDialog, loadCoreData, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg220";
+import { customSourceId, normalizeCustomStoreSources, normalizeCustomStoreURL, persistPrefs } from "./settings.js?v=pkg220";
+import { openStackModal } from "./docker.js?v=pkg220";
+import { openWin } from "./desktop.js?v=pkg220";
+import { formatPortList, inspectComposeDevices, inspectComposePorts } from "./compose-check.js?v=pkg220";
+import { $modalRoot, appURL, esc, failedIconURLs, fmtBytes, isWinVisible, loadedIconURLs, state, t, uiLocale } from "./state.js?v=pkg220";
+import { collectionMeta, collectionsFor, groupApps, guides, newestIndex, storeCandidates, storeMatcher } from "/discovery.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 const storeNames = { curated: 'Alcove', casaos: 'CasaOS', umbrel: 'Umbrel', runtipi: 'Runtipi' };
 
@@ -94,11 +94,11 @@ function loadStore(refresh = false, retry = false) {
       if (!state.authenticated) return;
       const input = document.activeElement;
       const scroll = document.querySelector('.win-body')?.scrollTop || 0;
-      const selection = input.id === 'store-search' ? [input.selectionStart, input.selectionEnd] : null;
-      const focus = input.closest('.win-body') ? input.id || input.dataset.ssrc : '';
-      const inResults = input.closest('.store-results, .store-grid, .store-pages');
+      const selection = input?.id === 'store-search' ? [input.selectionStart, input.selectionEnd] : null;
+      const focus = input?.closest?.('.win-body') ? input.id || input.dataset?.ssrc : '';
+      const inResults = input?.closest?.('.store-results, .store-grid, .store-pages');
       render();
-      const field = document.getElementById(focus) || (input.dataset.ssrc && document.querySelector('[data-ssrc][aria-pressed=true]')) ||
+      const field = document.getElementById(focus) || (input?.dataset?.ssrc && document.querySelector('[data-ssrc][aria-pressed=true]')) ||
         (inResults && document.querySelector('.store-results'));
       if (field) field.focus({ preventScroll: true });
       if (field && selection) field.setSelectionRange(...selection);
@@ -1216,4 +1216,4 @@ function storeBackOnce() {
   return false;
 }
 
-export { bindStoreEvents, loadStore, openInstallModal, renderStoreWindow, storeBackOnce, versionObserver };
+export { bindStoreEvents, descObserver, loadStore, openInstallModal, renderStoreWindow, storeBackOnce, versionObserver };

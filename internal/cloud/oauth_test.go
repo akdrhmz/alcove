@@ -191,27 +191,30 @@ func TestStartAndCompleteOAuth(t *testing.T) {
 		t.Fatalf("expected captured Google OAuth URL, got %q", startRes.AuthURL)
 	}
 
-	// SSRF attempt must be rejected and clean up the session
+	// Invalid remote name or SSRF attempt must be rejected WITHOUT killing the live OAuth session.
+	if _, err := m.CompleteOAuth(context.Background(), startRes.SessionID, "http://localhost:53682/?code=ok123", "-bad-name"); err == nil {
+		t.Fatalf("expected invalid remote name rejection")
+	}
+	if m.getOAuthSession(startRes.SessionID) == nil {
+		t.Fatalf("expected session to remain alive after remote name typo")
+	}
 	if _, err := m.CompleteOAuth(context.Background(), startRes.SessionID, "http://evil.com:53682/?code=hack", "gdrive"); err == nil {
 		t.Fatalf("expected SSRF rejection for http://evil.com:53682")
 	}
-	if m.getOAuthSession(startRes.SessionID) != nil {
-		t.Fatalf("expected session to be cleaned up on error")
+	if m.getOAuthSession(startRes.SessionID) == nil {
+		t.Fatalf("expected session to remain alive after invalid redirect URL")
 	}
 
-	// Wait briefly for kernel to free port 53682, then run full happy path.
-	time.Sleep(100 * time.Millisecond)
-
-	startRes2, err := m.StartOAuth(context.Background(), "drive")
-	if err != nil {
-		t.Fatalf("second StartOAuth failed: %v", err)
-	}
-	remote, err := m.CompleteOAuth(context.Background(), startRes2.SessionID, "http://localhost:53682/?code=ok123&state=teststate", "gdrive")
+	// Completing the same live session with valid inputs succeeds.
+	remote, err := m.CompleteOAuth(context.Background(), startRes.SessionID, "http://localhost:53682/?code=ok123&state=teststate", "gdrive")
 	if err != nil {
 		t.Fatalf("CompleteOAuth failed: %v", err)
 	}
 	if remote.Name != "gdrive" || remote.Type != "drive" || remote.Source != "alcove" {
 		t.Fatalf("unexpected remote: %+v", remote)
+	}
+	if m.getOAuthSession(startRes.SessionID) != nil {
+		t.Fatalf("expected completed session to be cleaned up")
 	}
 	// The remote is written straight into the rclone config file, so the token
 	// never reaches a command line (no `config create` invocation).

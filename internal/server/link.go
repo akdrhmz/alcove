@@ -24,8 +24,13 @@ func (s *Server) handleProjectLink(w http.ResponseWriter, r *http.Request, _ sto
 	if r.Method == http.MethodDelete {
 		err = s.compose.Unlink(body.Project, body.ID)
 	} else {
-		_, known := catalog.Find(body.AppID)
-		if body.Source != "curated" {
+		var known bool
+		if body.Source == "curated" {
+			_, known = catalog.Find(body.AppID)
+			if !known && s.community != nil {
+				_, _, known = s.community.AlcoveTemplate(body.AppID)
+			}
+		} else if s.community != nil {
 			known = s.community.HasPackage(body.Source, body.AppID)
 		}
 		if !known {

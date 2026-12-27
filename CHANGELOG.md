@@ -1,12 +1,18 @@
 # Alcove — Sürüm Notları
 
-Alcove’un yayımlanan sürümlerindeki değişiklikler.
+Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
-## v0.1.52 — Yedek geri yükleme
+## v0.1.53 — 27 Aralık 2026
 
-- Sistem kurulum betiği yedek geri yükleme için Restic paketini kurmayı dener. `--no-restic` bu adımı atlar.
-- Depodaki Dockerfile ile derlenen imaj Restic içerir. Backrest ve VNC ayrı kurulur.
-- [Kurulum](docs/INSTALL.md) ve [yedekleme](docs/BACKUP.md) rehberleri güncellendi.
+- **Güvenlik ve veri bütünlüğü:** Disk bağlama yardımcısı (`alcove-disk-helper`) aygıt/bölüm kontrolleri, `unmount` ve `ntfs3` desteğiyle sertleştirildi; paylaşım, üye klasör dışlama ve dosya kopyala/taşı/adlandır yol kontrolleri sıkılaştırıldı; S3 ve OAuth bulut kimlik bilgilerinin kaydı düzeltildi; Restic/Backrest geri yükleme güvenlik denetimleri ve VNC oturum doğrulaması güçlendirildi; sistem yükseltme ve WebSocket çerçeve okuma güvenliği iyileştirildi.
+- **Canlı oturum ve uzun işlem dayanıklılığı:** Terminal ve VNC pencereleri küçültüldüğünde veya başka pencereye geçildiğinde bağlantı korunur; boşta kalan web/SSH terminalleri ve VNC oturumları için keepalive/zaman aşımı koruması (`90s`) eklendi; büyük bulut aktarımları, Docker kurulum/güncelleme, Restic geri yükleme ve `rclone` kurulumu ters vekil zaman aşımında yarıda kesilmez.
+- **VNC mobil fare (touchpad) ve Android klavye:** Gömülü ve bağımsız VNC ekranlarına dokunmatik ↔ fare (touchpad) modu (1 parmak göreceli imleç, tek dokunuş sol tık, çift dokun+sürükle sürükle-bırak, 2 parmak sağ tık/kaydırma) ve tek dokunuşla açılan Android Gboard + Türkçe Unicode (`ğüşıöçĞÜŞİÖÇ`) + `Backspace` uyumlu klavye desteği eklendi.
+- **Arayüz ve kurulum iyileştirmeleri:** Bildirim katmanı, koyu tema kontrastı, eksik CSS değişkenleri, VNC tam ekran `Escape` çıkışı, kullanıcı/dosya/güncelleme merkezi ve mağaza keşif hataları düzeltildi; `Dockerfile`, `docker-compose.yml` ve `install.sh` (yükseltme, `noexec /tmp`, `visudo`, `--user` yolu) iyileştirildi; gereksiz disk yazımları azaltıldı.
+- **Son düzeltmeler:** VNC parola kutusu mobil fare katmanının üstünde; iptal edilen dokunma tıklama üretmez. İlk VNC bağlantısı pencere küçültülse de devam eder. Doğru sistem parolasıyla güncelleme ve yeniden başlatma için yeni sudo yetki oturumu açılır. Docker imaj taraması `HEAD` çalışmadığında kimlik doğrulamalı `GET` dener. Compose eksik veri dizinini `root` olarak oluşturmaz. rclone yapılandırması, güvenli dosya değişimi mümkün değilse olduğu gibi kalır.
+
+## v0.1.52 — 27 Aralık 2026
+
+- Sistem kurulum betiği yedek geri yükleme için dağıtımın Restic paketini kurmayı dener. `--no-restic` bu adımı atlar. Compose imajı Restic içerir. Kurulum rehberi özelliklerin bağımlılıklarını ayrı ayrı açıklar.
 
 ## v0.1.51 — 26 Aralık 2026 — İlk halka açık ön sürüm
 

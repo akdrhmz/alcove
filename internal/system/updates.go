@@ -325,7 +325,7 @@ func runPkgCmd(ctx context.Context, allowExit100 bool, name string, args ...stri
 			return out.String(), nil
 		}
 		if msg := firstLine(strings.TrimSpace(errb.String())); msg != "" {
-			return out.String(), errors.New(msg)
+			return out.String(), fmt.Errorf("%s: %w", msg, err)
 		}
 		return out.String(), err
 	}
@@ -358,7 +358,8 @@ func checkPacmanUpdates(ctx context.Context) ([]PackageUpdate, error) {
 	out, err := runPkgCmd(ctx, false, "pacman", "-Qu")
 	if err != nil {
 		// pacman -Qu exits 1 with empty output when there is nothing to upgrade.
-		if strings.TrimSpace(out) == "" && strings.Contains(err.Error(), "exit status 1") {
+		var ee *exec.ExitError
+		if strings.TrimSpace(out) == "" && errors.As(err, &ee) && ee.ExitCode() == 1 {
 			return []PackageUpdate{}, nil
 		}
 		return nil, err
@@ -367,7 +368,7 @@ func checkPacmanUpdates(ctx context.Context) ([]PackageUpdate, error) {
 }
 
 func checkZypperUpdates(ctx context.Context) ([]PackageUpdate, error) {
-	out, err := runPkgCmd(ctx, false, "zypper", "--non-interactive", "list-updates")
+	out, err := runPkgCmd(ctx, false, "zypper", "--non-interactive", "--no-refresh", "list-updates")
 	if err != nil {
 		return nil, err
 	}

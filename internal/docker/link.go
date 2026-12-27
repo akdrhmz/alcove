@@ -91,14 +91,9 @@ func (m *ComposeManager) externalLinks(ctx context.Context, entries []os.DirEntr
 		}
 		switch {
 		case st.Total == 0:
-			// Docker engine is reachable and confirms the project is gone:
-			// prune its store link automatically so Store and Docker Studio
-			// do not keep a ghost record. If another writer holds the lock,
-			// leave it missing for the next refresh rather than block.
-			if m.pruneLinkReceipt(name) {
-				delete(stacks, name)
-				continue
-			}
+			// Keep the link receipt when containers are stopped/removed (e.g.
+			// after `compose down`) so the admin can bring the stack back up or
+			// explicitly unlink it.
 			st.Install.Status = "missing"
 		case token != rec.Revision:
 			st.Install.Status = "changed"
@@ -129,15 +124,6 @@ func (m *ComposeManager) Link(ctx context.Context, name, selection string, origi
 		return errSelection
 	}
 	return writeReceipt(m.linkPath(name), receipt{origin, rand.Text(), engine, name, selection})
-}
-
-func (m *ComposeManager) pruneLinkReceipt(name string) bool {
-	if !m.writeMu.TryLock() {
-		return false
-	}
-	defer m.writeMu.Unlock()
-	err := os.Remove(m.linkPath(name))
-	return err == nil || errors.Is(err, os.ErrNotExist)
 }
 
 func (m *ComposeManager) Unlink(name, id string) error {

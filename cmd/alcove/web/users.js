@@ -1,7 +1,7 @@
-import { api, closeModal, confirmDialog, loadCoreData, render, showModal, toast } from "./app.js?v=pkg217";
-import { AVATAR_PRESETS, avatarHTML, esc, isWinVisible, state } from "./state.js?v=pkg217";
-import { readAvatarFile } from "./avatar-utils.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, confirmDialog, loadCoreData, render, showModal, toast } from "./app.js?v=pkg220";
+import { AVATAR_PRESETS, avatarHTML, esc, isWinVisible, state } from "./state.js?v=pkg220";
+import { readAvatarFile } from "./avatar-utils.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 function fmtUserDate(value, empty = '—') {
   if (!value || String(value).startsWith('0001-01-01')) return empty;
@@ -15,6 +15,7 @@ let ownProfileDraft = null;
 
 function resetOwnProfileDraft() {
   ownProfileDraft = {
+    sourceUsername: state.username || '',
     avatar: state.avatar || '',
     username: state.username || '',
     displayName: state.displayName || '',
@@ -22,7 +23,7 @@ function resetOwnProfileDraft() {
 }
 
 function ownProfileState() {
-  if (!ownProfileDraft) resetOwnProfileDraft();
+  if (!ownProfileDraft || ownProfileDraft.sourceUsername !== (state.username || '')) resetOwnProfileDraft();
   return ownProfileDraft;
 }
 
@@ -910,6 +911,7 @@ export function bindUsersEvents() {
   bindOwnProfileEditor();
   document.querySelectorAll('[data-user-goto-tab]').forEach((b) => b.addEventListener('click', () => {
     state.userDetailTab = b.dataset.userGotoTab || 'sessions';
+    if (state.userDetailTab === 'profile') resetOwnProfileDraft();
     render();
   }));
   document.querySelectorAll('[data-user-select]').forEach((b) => b.addEventListener('click', () => {
@@ -920,6 +922,8 @@ export function bindUsersEvents() {
     state.usersSelection = 'new';
     state.userDetailTab = 'general';
     state.userDraftFolders = [];
+    state.userDraftExcludedFolders = [];
+    state.userFolderCollapsed = null;
     state.userDraftApps = [];
     state.usersMobileDetail = true;
     render();
@@ -942,6 +946,7 @@ export function bindUsersEvents() {
   document.getElementById('btn-users-retry')?.addEventListener('click', () => { state.usersLoaded = false; state.usersErr = ''; loadUsers(true); });
   document.querySelectorAll('[data-user-tab]').forEach((b) => b.addEventListener('click', () => {
     state.userDetailTab = b.dataset.userTab;
+    if (state.userDetailTab === 'profile') resetOwnProfileDraft();
     render();
   }));
   const search = document.getElementById('users-search');
@@ -1059,7 +1064,7 @@ export function bindUsersEvents() {
     const pass = String(inp?.value || '');
     if (!u) return;
     if (pass.length < 6) { toast('Geçici parola en az 6 karakter olmalı', 'err'); inp?.focus(); return; }
-    if (!(await confirmDialog(`${u.username} kullanıcısına geçici parola atansın mı? Açık oturumları kapatılır; ilk girişte yeni parola zorunlu.`, { okText: 'Geçici Parola Ata' }))) return;
+    if (!(await confirmDialog(`${u.username} kullanıcısına geçici parola atansın mı? Açık oturumları kapatılır; ilk girişte yeni parola zorunlu.`, { confirmText: 'Geçici Parola Ata' }))) return;
     try {
       await api(`/api/users/${encodeURIComponent(u.username)}/password`, { method: 'POST', body: { new_password: pass } });
       toast('Geçici parola atandı');
@@ -1070,7 +1075,7 @@ export function bindUsersEvents() {
     const u = selectedUser();
     if (!u) return;
     const next = !u.disabled;
-    if (!(await confirmDialog(`${u.username} hesabı ${next ? 'askıya alınsın' : 'yeniden etkinleştirilsin'} mi?${next ? ' Açık oturumları kapatılır.' : ''}`, { okText: next ? 'Askıya Al' : 'Etkinleştir', danger: next }))) return;
+    if (!(await confirmDialog(`${u.username} hesabı ${next ? 'askıya alınsın' : 'yeniden etkinleştirilsin'} mi?${next ? ' Açık oturumları kapatılır.' : ''}`, { confirmText: next ? 'Askıya Al' : 'Etkinleştir', danger: next }))) return;
     try {
       await api(`/api/users/${encodeURIComponent(u.username)}/suspend`, { method: 'POST', body: { disabled: next } });
       toast(next ? 'Hesap askıya alındı' : 'Hesap etkinleştirildi');
@@ -1080,7 +1085,7 @@ export function bindUsersEvents() {
   document.querySelector('[data-user-delete]')?.addEventListener('click', async () => {
     const u = selectedUser();
     if (!u) return;
-    if (!(await confirmDialog(`${u.username} kullanıcısı silinsin mi? Oturumları kapatılır ve paylaşımları iptal edilir.`, { okText: 'Sil', danger: true }))) return;
+    if (!(await confirmDialog(`${u.username} kullanıcısı silinsin mi? Oturumları kapatılır ve paylaşımları iptal edilir.`, { confirmText: 'Sil', danger: true }))) return;
     try {
       await api(`/api/users/${encodeURIComponent(u.username)}`, { method: 'DELETE' });
       state.usersSelection = '';
@@ -1093,7 +1098,7 @@ export function bindUsersEvents() {
   document.querySelector('[data-user-revoke]')?.addEventListener('click', async () => {
     const u = selectedUser();
     if (!u) return;
-    if (!(await confirmDialog(`${u.username} kullanıcısının tüm oturumları sonlandırılsın mı?`, { okText: 'Oturumları Kapat', danger: true }))) return;
+    if (!(await confirmDialog(`${u.username} kullanıcısının tüm oturumları sonlandırılsın mı?`, { confirmText: 'Oturumları Kapat', danger: true }))) return;
     try {
       await api(`/api/users/${encodeURIComponent(u.username)}/sessions/revoke`, { method: 'POST' });
       toast('Oturumlar sonlandırıldı');

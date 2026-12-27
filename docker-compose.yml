@@ -21,10 +21,18 @@ services:
       - ALCOVE_LISTEN=0.0.0.0:8080
       - ALCOVE_DATA_DIR=/data
       - ALCOVE_FILES_ROOT=/files
-      - TZ=Europe/Istanbul
+      - HOME=/data
+      - XDG_CACHE_HOME=/data/.cache
+      - TZ=${TZ:-Europe/Istanbul}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./data:/data
+      # Do not let the daemon create a root-owned directory on first use.
+      # Run mkdir -p data as the configured host user first.
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false
       # The file manager needs the home tree; narrow this to a subdirectory if
       # Alcove does not need the whole /home.
       - /home:/files

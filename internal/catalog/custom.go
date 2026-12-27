@@ -117,11 +117,16 @@ func (c *CommunityClient) CustomCatalog(ctx context.Context, rawURL string, refr
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
+		now := time.Now().UTC()
 		if snap != nil && len(snap.catalog.Items) > 0 {
 			snap.refreshErr = err
-			snap.errorAt = time.Now().UTC()
+			snap.errorAt = now
 			return snap.catalog, err
 		}
+		if c.custom == nil || len(c.custom) >= maxCustomSourcesCached {
+			c.custom = map[string]*customSnapshot{}
+		}
+		c.custom[normalized] = &customSnapshot{refreshErr: err, errorAt: now}
 		return CustomCatalog{}, err
 	}
 	if c.custom == nil || len(c.custom) >= maxCustomSourcesCached {
@@ -213,7 +218,8 @@ func (c *CommunityClient) CustomDetail(ctx context.Context, rawURL, id string) (
 	if err != nil {
 		return CustomDetail{}, err
 	}
-	if _, err := c.CustomCatalog(ctx, normalized, false); err != nil {
+	cat, err := c.CustomCatalog(ctx, normalized, false)
+	if err != nil && len(cat.Items) == 0 {
 		return CustomDetail{}, err
 	}
 	c.mu.Lock()

@@ -397,20 +397,19 @@ func (m *Manager) StartOAuthWithClient(ctx context.Context, provider, clientID, 
 func (m *Manager) CompleteOAuth(ctx context.Context, sessionID, redirectURL, remoteName string) (Remote, error) {
 	id := strings.TrimSpace(sessionID)
 	name := strings.TrimSpace(remoteName)
+	if !validRemoteName(name) {
+		return Remote{}, errors.New("uzak adı 2–32 karakter olmalı ve harf/rakamla başlayıp yalnızca harf, rakam, - veya _ içermeli")
+	}
+	target, err := validateOAuthRedirectURL(redirectURL)
+	if err != nil {
+		return Remote{}, err
+	}
+
 	sess := m.getOAuthSession(id)
 	if sess == nil {
 		return Remote{}, errors.New("aktif OAuth oturumu bulunamadı veya süresi doldu — yeniden giriş linki oluşturun")
 	}
 	defer m.CancelOAuth(id)
-
-	if !validRemoteName(name) {
-		return Remote{}, errors.New("uzak adı 2–32 karakter olmalı ve harf/rakamla başlayıp yalnızca harf, rakam, - veya _ içermeli")
-	}
-
-	target, err := validateOAuthRedirectURL(redirectURL)
-	if err != nil {
-		return Remote{}, err
-	}
 
 	cbCtx, cbCancel := context.WithTimeout(ctx, oauthCallbackTimeout)
 	defer cbCancel()

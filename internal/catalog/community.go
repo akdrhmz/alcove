@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -72,49 +71,8 @@ type detailCache struct {
 }
 
 // isPublicIP reports whether ip is safe to reach from a catalog/import fetch.
-// Only globally routable unicast addresses outside IANA special-purpose ranges
-// are accepted (netguard rejects 0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15,
-// 240.0.0.0/4 and the IPv6 special ranges as well).
 func isPublicIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	return netguard.IsPublicAddr(addr)
-}
-
-// publicOnlyDialContext re-validates resolved addresses at dial time so a
-// hostname cannot pass validatePublicHTTPS and later rebind to a private IP.
-func publicOnlyDialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	for _, addr := range ips {
-		if !isPublicIP(addr.IP) {
-			return nil, errors.New("özel/yerel IP adresine bağlantı güvenlik nedeniyle engellendi")
-		}
-	}
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	var lastErr error
-	for _, addr := range ips {
-		conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(addr.IP.String(), port))
-		if derr == nil {
-			return conn, nil
-		}
-		lastErr = derr
-	}
-	if lastErr == nil {
-		lastErr = errors.New("alan adı adrese çözümlenemedi")
-	}
-	return nil, lastErr
+	return netguard.IsPublicIP(ip)
 }
 
 func NewCommunityClient() *CommunityClient {
@@ -122,7 +80,7 @@ func NewCommunityClient() *CommunityClient {
 		http: &http.Client{
 			Timeout: 15 * time.Second,
 			Transport: &http.Transport{
-				DialContext:     publicOnlyDialContext,
+				DialContext:     netguard.PublicDialContext,
 				IdleConnTimeout: 30 * time.Second,
 			},
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -1035,12 +993,30 @@ func sanitizeRuntipiCompose(raw, slug string) string {
 					j++
 					continue
 				}
-				if len(lines[j])-len(strings.TrimLeft(lines[j], " ")) <= indent {
+				jIndent := len(lines[j]) - len(strings.TrimLeft(lines[j], " "))
+				if jIndent <= indent {
 					break
 				}
-				if strings.TrimSpace(strings.TrimPrefix(t, "-")) != "tipi_main_network" {
-					items = append(items, lines[j])
+				if strings.TrimSpace(strings.TrimPrefix(t, "-")) == "tipi_main_network" {
+					j++
+					continue
 				}
+				if t == "tipi_main_network:" || strings.HasPrefix(t, "tipi_main_network:") {
+					j++
+					for j < len(lines) {
+						ct := strings.TrimSpace(lines[j])
+						if ct == "" {
+							j++
+							continue
+						}
+						if len(lines[j])-len(strings.TrimLeft(lines[j], " ")) <= jIndent {
+							break
+						}
+						j++
+					}
+					continue
+				}
+				items = append(items, lines[j])
 				j++
 			}
 			if len(items) > 0 {

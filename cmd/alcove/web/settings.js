@@ -1,11 +1,11 @@
-import { api, closeModal, confirmDialog, loadCoreData, lockScreen, render, showModal, showRecoveryCodesModal, toast } from "./app.js?v=pkg217";
-import { $wpLayer, deleteCustomWidget, normalizeIdList, normalizeWidgetIdList, openWidgetModal, openWin, stopPolling, toggleDesktopEdit } from "./desktop.js?v=pkg217";
-import { applyFilesIconSizeCSS, openSharesManagerModal } from "./files.js?v=pkg217";
-import { disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, openSSHHostsModal } from "./remote.js?v=pkg217";
-import { THEME_PRESETS, WALLPAPERS, esc, isWinVisible, normalizeDockIds, runtime, state, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
-import { bindUsersEvents, loadUsers, renderUsersPanel } from "./users.js?v=pkg217";
-import { bindMaintenanceEvents, renderMaintenancePanel } from "./maintenance.js?v=pkg217";
+import { api, closeModal, confirmDialog, dropLocalSession, loadCoreData, lockScreen, render, showModal, showRecoveryCodesModal, toast } from "./app.js?v=pkg220";
+import { $wpLayer, deleteCustomWidget, normalizeIdList, normalizeWidgetIdList, openWidgetModal, openWin, stopPolling, toggleDesktopEdit } from "./desktop.js?v=pkg220";
+import { applyFilesIconSizeCSS, openSharesManagerModal } from "./files.js?v=pkg220";
+import { disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, openSSHHostsModal } from "./remote.js?v=pkg220";
+import { THEME_PRESETS, WALLPAPERS, esc, isWinVisible, normalizeDockIds, runtime, state, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
+import { bindUsersEvents, loadUsers, renderUsersPanel } from "./users.js?v=pkg220";
+import { bindMaintenanceEvents, renderMaintenancePanel } from "./maintenance.js?v=pkg220";
 
 function settingSwitch(id, checked, onLabel, offLabel) {
   return `<button type="button" class="setting-switch" role="switch" aria-checked="${checked ? 'true' : 'false'}" id="${id}">
@@ -914,7 +914,7 @@ function renderSettingsWindow() {
       </div>
       <div class="two-col">
         <section class="panel panel-pad">
-          <h3 style="margin:0 0 16px;font-size:15px">${icon('lock', 16)} ${state.isAdmin ? (mobileDevice ? 'Oturum Güvenliği' : 'Otomatik Kilit & Oturum Güvenliği') : (mobileDevice ? 'Oturum Güvenliği' : 'Otomatik Kilit & Oturum Güvenliği')}</h3>
+          <h3 style="margin:0 0 16px;font-size:15px">${icon('lock', 16)} ${mobileDevice ? 'Oturum Güvenliği' : 'Otomatik Kilit & Oturum Güvenliği'}</h3>
           ${mobileDevice ? '' : `<div class="field">
             <label>Otomatik Kilit Süresi</label>
             <div class="cell-sub" style="margin-bottom:8px">${state.isAdmin ? 'Belirlenen süre boyunca işlem yapılmazsa açık terminal/VNC bağlantıları kesilir ve ekran kilitlenir.' : 'Belirlenen süre boyunca işlem yapılmazsa ekran kilitlenir.'}</div>
@@ -1158,23 +1158,9 @@ function bindSettingsEvents() {
   document.getElementById('btn-lock-now')?.addEventListener('click', () => lockScreen());
   document.getElementById('btn-logout-all')?.addEventListener('click', async () => {
     if (!(await confirmDialog('Tüm cihazlardaki aktif oturumlar sonlandırılıp çıkış yapılsın mı?'))) return;
-    disposeXterm();
-    disconnectTerminalWS();
-    disconnectRFB();
     try {
       await api('/api/auth/logout-all', { method: 'POST' });
-      state.authenticated = false;
-      state.locked = false;
-      state.sessionsCount = 0;
-      state.csrf = '';
-      state.sysUnlockedUntil = 0;
-      state.win = null;
-      state.splitWin = null;
-      state.winSnap = null;
-      state.winPos = null;
-      state.winMax = false;
-      stopPolling();
-      render();
+      dropLocalSession();
       toast('Tüm cihazlardan çıkış yapıldı');
     } catch (err) { toast(err.message, 'err'); }
   });
@@ -1210,7 +1196,7 @@ function bindSettingsEvents() {
     }
   });
   document.getElementById('btn-reset-prefs')?.addEventListener('click', () => {
-    savePrefs({ theme: 'dark', accent: 'sky', locale: 'tr', wallpaper: 'aurora', wallpaper_url: '', glass_blur: 18, wallpaper_dim: 32, glass_opacity: 62, dock_compact: false, dock_position: 'bottom', dock_autohide: true, show_widgets: true, auto_lock_min: 0, ui_font: 'system', term_font_size: 14, desktop_icon_size: 'md', files_icon_size: 60, files_view: 'grid', files_double_click: false, window_open_mode: 'last', hide_app_ports: false, app_overrides: {}, openlist_collapsed: false, openlist_hidden: [], store_sources: [], store_custom_sources: [] });
+    savePrefs({ theme: 'dark', accent: 'sky', locale: 'tr', wallpaper: 'aurora', wallpaper_url: '', glass_blur: 18, wallpaper_dim: 32, glass_opacity: 62, dock_compact: false, dock_position: 'bottom', dock_autohide: true, show_widgets: true, auto_lock_min: 0, ui_font: 'system', term_font_size: 14, desktop_icon_size: 'md', files_icon_size: 60, files_view: 'grid', files_double_click: false, window_open_mode: 'last', hide_app_ports: false, app_overrides: {}, openlist_collapsed: false, openlist_hidden: [], store_sources: [], store_custom_sources: [], dock_order: [], dock_hub: [] });
     toast('Görünüm varsayılana sıfırlandı');
   });
   document.getElementById('inp-backup-import')?.addEventListener('change', async (e) => {

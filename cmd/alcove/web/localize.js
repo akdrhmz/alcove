@@ -1,4 +1,4 @@
-import { EN_TEXT } from './i18n-extra.js?v=pkg217';
+import { EN_TEXT } from './i18n-extra.js?v=pkg220';
 
 // Human-checked overrides for short labels where a context-free translator is unreliable.
 const OVERRIDES = {
@@ -288,8 +288,13 @@ for (const [k, v] of Object.entries(OVERRIDES)) {
 
 const ATTRS = ['placeholder', 'title', 'aria-label', 'aria-placeholder', 'alt'];
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'CODE', 'PRE']);
+const SKIP_SEL = '.file-name, .cw-notes-preview, .xterm, .docker-name, .docker-image, [data-no-i18n]';
 let started = false;
 let busy = false;
+
+function isSkippedEl(el) {
+  return !el || SKIP.has(el.tagName) || !!el.matches?.(SKIP_SEL) || !!el.closest?.(SKIP_SEL);
+}
 
 function translateValue(raw) {
   if (!raw) return null;
@@ -348,9 +353,9 @@ function translateAttrs(el) {
 
 function walk(node) {
   if (!node) return;
-  if (node.nodeType === 3) { translateText(node); return; }
+  if (node.nodeType === 3) { if (!isSkippedEl(node.parentElement)) translateText(node); return; }
   if (node.nodeType !== 1) return;
-  if (SKIP.has(node.tagName)) return;
+  if (SKIP.has(node.tagName) || node.matches?.(SKIP_SEL)) return;
   translateAttrs(node);
   for (const c of node.childNodes) walk(c);
 }
@@ -371,9 +376,17 @@ export function initExtraI18n() {
     busy = true;
     try {
       for (const m of mutations) {
-        if (m.type === 'characterData') translateText(m.target);
-        else if (m.type === 'attributes' && m.target.nodeType === 1) translateAttrs(m.target);
-        else for (const n of m.addedNodes) walk(n);
+        if (m.type === 'characterData') {
+          if (!isSkippedEl(m.target.parentElement)) translateText(m.target);
+        } else if (m.type === 'attributes' && m.target.nodeType === 1) {
+          if (!isSkippedEl(m.target)) translateAttrs(m.target);
+        } else {
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 3 && isSkippedEl(n.parentElement)) continue;
+            if (n.nodeType === 1 && isSkippedEl(n)) continue;
+            walk(n);
+          }
+        }
       }
     } finally { busy = false; }
   });

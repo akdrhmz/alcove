@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -22,7 +23,24 @@ const (
 	ioctlTIOCGPTN   = 0x80045430
 	ioctlTIOCSPTLCK = 0x40045431
 	ioctlTIOCSWINSZ = 0x5414
+
+	maxPTYSessions  = 16
+	ptyWriteTimeout = 10 * time.Second
+	ptyReadTimeout  = 90 * time.Second
+	ptyPingInterval = 20 * time.Second
 )
+
+func validSSHParam(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") {
+		return false
+	}
+	for _, ch := range s {
+		if ch <= 0x20 || ch == 0x7f {
+			return false
+		}
+	}
+	return true
+}
 
 type winsize struct {
 	Rows uint16
@@ -127,7 +145,7 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 			http.Error(w, "kayıtlı SSH sunucusu bulunamadı", http.StatusNotFound)
 			return
 		}
-		if h == "" || u == "" || strings.HasPrefix(h, "-") || strings.HasPrefix(u, "-") || p < 1 || p > 65535 {
+		if !validSSHParam(h) || !validSSHParam(u) || p < 1 || p > 65535 {
 			http.Error(w, "geçersiz SSH hedef yapılandırması", http.StatusBadRequest)
 			return
 		}
@@ -148,6 +166,16 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	if wsKey == "" || !strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
 		http.Error(w, "WebSocket yükseltmesi gerekli", http.StatusUpgradeRequired)
 		return
+	}
+
+	if r.ptySem != nil {
+		select {
+		case r.ptySem <- struct{}{}:
+			defer func() { <-r.ptySem }()
+		default:
+			http.Error(w, "çok fazla eşzamanlı terminal oturumu", http.StatusTooManyRequests)
+			return
+		}
 	}
 
 	initCols, initRows := uint16(100), uint16(30)
@@ -172,17 +200,29 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 			http.Error(w, "ssh istemcisi bulunamadı", http.StatusBadRequest)
 			return
 		}
-		sshArgs := []string{"-p", strconv.Itoa(sshPort), "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=no"}
+		sshArgs := []string{
+			"-p", strconv.Itoa(sshPort),
+			"-o", "StrictHostKeyChecking=yes",
+			"-o", "BatchMode=no",
+			"-o", "ServerAliveInterval=30",
+			"-o", "ServerAliveCountMax=3",
+		}
 		if kh := r.knownHostsPath(); kh != "" {
+			if strings.ContainsAny(kh, "\"\r\n\x00") {
+				_ = pts.Close()
+				_ = ptmx.Close()
+				http.Error(w, "geçersiz known_hosts yolu", http.StatusInternalServerError)
+				return
+			}
 			// Strict host-key checking against a pinned known_hosts file:
 			// teach ssh to store and verify keys there, and ignore system files.
 			_ = os.MkdirAll(filepath.Dir(kh), 0o700)
 			if _, serr := os.Stat(kh); os.IsNotExist(serr) {
 				_ = os.WriteFile(kh, nil, 0o600)
 			}
-			sshArgs = append(sshArgs, "-o", "UserKnownHostsFile="+kh, "-o", "GlobalKnownHostsFile=/dev/null")
+			sshArgs = append(sshArgs, "-o", `UserKnownHostsFile="`+kh+`"`, "-o", "GlobalKnownHostsFile=/dev/null")
 		}
-		sshArgs = append(sshArgs, fmt.Sprintf("%s@%s", sshUser, sshHost))
+		sshArgs = append(sshArgs, "--", fmt.Sprintf("%s@%s", sshUser, sshHost))
 		cmd = exec.Command(sshBin, sshArgs...)
 		cmd.Dir = cwd
 		cmd.Env = buildPTYEnv(os.Environ())
@@ -225,19 +265,20 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 
 	conn, brw, err := ws.Hijack(w, wsKey, "")
 	if err != nil {
-		_ = cmd.Process.Kill()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 		_ = ptmx.Close()
 		return
 	}
 
+	var reaped atomic.Bool
 	var closeOnce sync.Once
 	cleanup := func() {
 		closeOnce.Do(func() {
 			_ = ptmx.Close()
-			if cmd.Process != nil {
+			if cmd.Process != nil && !reaped.Load() {
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
-				_ = cmd.Process.Kill()
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
 			_ = conn.Close()
 		})
@@ -248,6 +289,7 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	sendFrame := func(opcode byte, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(ptyWriteTimeout))
 		return ws.WriteFrame(conn, opcode, payload)
 	}
 
@@ -255,6 +297,7 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer cleanup()
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := ptmx.Read(buf)
@@ -266,6 +309,23 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 			if rerr != nil {
 				_ = sendFrame(0x8, nil)
 				return
+			}
+		}
+	}()
+
+	// Periodic ping keeps active connections alive and detects dead peers.
+	go func() {
+		ticker := time.NewTicker(ptyPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if sendFrame(0x9, []byte("hc-keepalive")) != nil {
+					cleanup()
+					return
+				}
 			}
 		}
 	}()
@@ -296,6 +356,7 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 		var fragmented []byte
 		var fragmentOpcode byte
 		for {
+			_ = conn.SetReadDeadline(time.Now().Add(ptyReadTimeout))
 			fin, op, payload, rerr := ws.ReadFrame(brw.Reader, 64<<10, true)
 			if rerr != nil {
 				return
@@ -329,6 +390,8 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 				return
 			case 0x9: // ping
 				_ = sendFrame(0xA, payload)
+			case 0xA: // pong
+				continue
 			case 0x1, 0x2: // text / binary
 				// Control message: {"type":"resize","cols":100,"rows":30} or {"type":"input","data":"..."}
 				if len(payload) > 0 && payload[0] == '{' {
@@ -344,6 +407,8 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 							setPTYSize(ptmx, msg.Cols, msg.Rows)
 						case "input":
 							_, _ = ptmx.Write([]byte(msg.Data))
+						case "ping":
+							// Application-level keepalive from browser; read deadline already refreshed.
 						}
 						continue
 					}
@@ -354,6 +419,11 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	}()
 
 	_ = cmd.Wait()
-	_ = ptmx.Close()
-	<-done
+	reaped.Store(true)
+	select {
+	case <-done:
+	case <-time.After(250 * time.Millisecond):
+		_ = ptmx.Close()
+		<-done
+	}
 }

@@ -4,7 +4,7 @@
 
 [Kurulum](docs/INSTALL.md) · [Sorun giderme](docs/TROUBLESHOOTING.md) · [Güvenlik](docs/SECURITY.md) · [Yedekleme](docs/BACKUP.md) · [SSS](docs/FAQ.md) · [Katkı](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
-> **Sürüm:** `v0.1.52` · **Lisans:** [AGPL-3.0-or-later](./LICENSE) · **Mimari:** Saf Go 1.26.12 standart kütüphanesi (`0` harici Go paketi, `0` npm bağımlılığı, derleme adımı yok) · **İkili boyutu:** ~15 MB (`CGO_ENABLED=0`, gömülü `xterm.js` + `noVNC` dahil)
+> **Sürüm:** `v0.1.53` (ön sürüm serisi) · **Lisans:** [AGPL-3.0-or-later](./LICENSE) · **Mimari:** Saf Go 1.26.12 standart kütüphanesi (`0` harici Go paketi, `0` npm bağımlılığı, derleme adımı yok) · **İkili boyutu:** ~15 MB (`CGO_ENABLED=0`, gömülü `xterm.js` + `noVNC` dahil)
 
 ---
 
@@ -84,7 +84,7 @@
 ### Seçenek 1 — Tek-Satır Kurulum (Linux / Raspberry Pi, Önerilen)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/v0.1.52/install.sh | bash
+curl -fsSL https://kadirhamza.com/install.sh | bash
 ```
 
 **Desteklenen mimariler:** `amd64`, `arm64` (Raspberry Pi 4/5) ve `armv7` (Raspberry Pi 3). Hazır ikili için Go ve Node.js gerekmez.
@@ -96,10 +96,13 @@ Kurulum betiği bulut bağlantıları için rclone, güvenlik taramaları için 
 ```bash
 git clone https://github.com/akdrhmz/alcove.git
 cd alcove
-docker compose up -d --build
+mkdir -p data
+ALCOVE_UID=$(id -u) ALCOVE_GID=$(id -g) DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d --build
 ```
 
-Kurulum sonunda servis **yalnız `http://127.0.0.1:8080`** üzerinde dinler; ilk yönetici hesabı kurulum çıktısındaki tek kullanımlık setup anahtarıyla oluşturulur. Başka cihazlardan erişim için TLS sonlandıran ters vekil (Nginx Proxy Manager, Caddy) kullanın — portu doğrudan ağa/dışarıya açmayın. Ayrıntı: [Kurulum](docs/INSTALL.md), [Sorun giderme](docs/TROUBLESHOOTING.md), [Güvenlik](docs/SECURITY.md), [Yedekleme](docs/BACKUP.md).
+`mkdir -p data` veri dizinini kendi kullanıcınızla oluşturur; dizin yoksa Compose artık onu `root` olarak oluşturmaz ve başlamadan hata verir. `ALCOVE_UID`, `ALCOVE_GID` ve `DOCKER_GID` konteyneri ana makine kullanıcısı ve Docker soketi grubuyla eşler. Mevcut `data` dizinine dokunulmaz; eski bir kurulumda `root` tarafından oluşturulduysa, doğru kullanıcıya ait olduğunu ve yazılabildiğini kontrol edin.
+
+Kurulum sonunda servis **yalnız `http://127.0.0.1:8080`** üzerinde dinler; ilk yönetici hesabı ilk başlatmada yazdırılan tek kullanımlık setup anahtarıyla oluşturulur (systemd altında: `sudo journalctl -u alcove` veya kullanıcı modunda `journalctl --user -u alcove`). Başka cihazlardan erişim için TLS sonlandıran ters vekil (Nginx Proxy Manager, Caddy) kullanın — portu doğrudan ağa/dışarıya açmayın. Ayrıntı: [Kurulum](docs/INSTALL.md), [Sorun giderme](docs/TROUBLESHOOTING.md), [Güvenlik](docs/SECURITY.md), [Yedekleme](docs/BACKUP.md).
 
 ### Seçenek 3 — Doğrudan Go İkilisi ile (Docker veya Podman)
 
@@ -128,10 +131,11 @@ make demo
 | `ALCOVE_FILES_ROOT` | `$HOME` (container'da `/files`) | Dosya yöneticisi güvenli kök dizini |
 | `ALCOVE_DOCKER_SOCKET` | Otomatik algılama | Docker veya Podman Unix soketi |
 | `ALCOVE_ENABLE_TERMINAL` | `true` | `false` yapılırsa PTY terminal ve exec API'si kapatılır; demo modunda her zaman kapalı |
-| `ALCOVE_FORWARD_AUTH` | `false` | `1`/`true` yapılırsa Nginx `auth_request` için `GET /api/auth/forward-auth` uç noktası açılır (HTTP Basic, oturum oluşturmaz) |
+| `ALCOVE_FORWARD_AUTH` | `false` | `1`/`true` yapılırsa ters vekil `auth_request` için `GET /api/auth/forward-auth` uç noktası açılır (`alcove_sso` oturum çerezi veya HTTP Basic doğrulaması) |
+| `ALCOVE_COOKIE_DOMAIN` | boş (host-only) | Oturum ve `alcove_sso` çerezlerini üst alan adındaki alt alanlarla paylaşmak için etki alanı (ör. `.example.com`) |
 | `ALCOVE_BACKREST_URL` | boş | İsteğe bağlı Backrest adresi (ör. `http://127.0.0.1:9898`). Doğrudan Restic kaynağını kullanmak için gerekmez. |
 | `ALCOVE_TRIVY_DIR` | `<DATA_DIR>/security/trivy` | Güvenlik Merkezi Trivy önbellek dizini; eski JSON raporları da buradan okunur |
-| `ALCOVE_TRIVY_BIN` | `trivy` (yoksa `~/.local/bin/trivy`) | Güvenlik Merkezi taramasında kullanılan Trivy ikilisi |
+| `ALCOVE_TRIVY_BIN` | `trivy` (`PATH` veya sistem yolları) | Güvenlik Merkezi taramasında kullanılan Trivy ikilisi (`ALCOVE_FILES_ROOT` içindeki ikililer güvenlik nedeniyle reddedilir) |
 | `ALCOVE_RESTIC_BIN` | `restic` | Restic depolarını listelemek ve dosya geri yüklemek için kullanılan ikili. Başka konumdaysa servise mutlak yol verin. |
 | `ALCOVE_DEMO` | `false` | `1` yapıldığında örnek verilerle önizleme modunda açılır |
 | `ALCOVE_TRUSTED_PROXIES` | `127.0.0.0/8,::1/128` | `X-Forwarded-For` yalnız bu IP/CIDR listesindeki vekillerden kabul edilir; NPM/Docker ağı ayrıca eklenmeli |

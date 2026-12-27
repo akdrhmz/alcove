@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/akdrhmz/alcove/internal/docker"
+	"github.com/akdrhmz/alcove/internal/netguard"
 	"github.com/akdrhmz/alcove/internal/store"
 	"github.com/akdrhmz/alcove/internal/system"
 	"github.com/akdrhmz/alcove/internal/updater"
@@ -219,6 +221,16 @@ type securityOverview struct {
 	Notes     []string                  `json:"notes"`
 }
 
+var backrestHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:     netguard.NonLinkLocalDialContext,
+		IdleConnTimeout: 30 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 func (s *Server) backrestCallURL(ctx context.Context, baseURL, method string, in any, out any) error {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
@@ -236,7 +248,7 @@ func (s *Server) backrestCallURL(ctx context.Context, baseURL, method string, in
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := backrestHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -329,20 +341,40 @@ func pathsOverlap(a, b string) bool {
 }
 
 func coverageFor(source string, cfg backrestConfig, latest map[string]backrestSnapshot) (bool, string, string, string, string) {
+	snaps := make(map[string][]backrestSnapshot, len(latest))
+	for repoID, sn := range latest {
+		snaps[repoID] = []backrestSnapshot{sn}
+	}
+	return coverageForSnapshots(source, cfg, snaps)
+}
+
+func coverageForSnapshots(source string, cfg backrestConfig, snaps map[string][]backrestSnapshot) (bool, string, string, string, string) {
 	if source == "" {
 		return false, "", "", "", ""
 	}
+	var (
+		bestPlan string
+		bestRepo string
+		bestSnap backrestSnapshot
+		found    bool
+	)
 	for _, plan := range cfg.Plans {
-		snap, ok := latest[plan.Repo]
-		if !ok || snap.time.IsZero() {
+		planCovers := false
+		for _, p := range plan.Paths {
+			if pathWithin(p, source) {
+				planCovers = true
+				break
+			}
+		}
+		if !planCovers {
 			continue
 		}
-		for _, p := range plan.Paths {
-			if !pathWithin(p, source) {
+		for _, snap := range snaps[plan.Repo] {
+			if snap.time.IsZero() {
 				continue
 			}
-			// The plan path alone is not proof: the latest snapshot must list
-			// a path that actually covers the mount.
+			// The plan path alone is not proof: a snapshot in the repo must
+			// actually list a path covering the mount.
 			actual := false
 			for _, sp := range snap.Paths {
 				if pathWithin(sp, source) {
@@ -353,10 +385,19 @@ func coverageFor(source string, cfg backrestConfig, latest map[string]backrestSn
 			if !actual {
 				continue
 			}
-			return true, plan.ID, plan.Repo, snap.ID, snap.time.Format(time.RFC3339)
+			if !found || snap.time.After(bestSnap.time) {
+				found = true
+				bestPlan = plan.ID
+				bestRepo = plan.Repo
+				bestSnap = snap
+			}
+			break // snaps[plan.Repo] is sorted newest-first
 		}
 	}
-	return false, "", "", "", ""
+	if !found {
+		return false, "", "", "", ""
+	}
+	return true, bestPlan, bestRepo, bestSnap.ID, bestSnap.time.Format(time.RFC3339)
 }
 
 var (
@@ -377,6 +418,8 @@ func summarizeCompose(raw string) composeSummary {
 	lines := strings.Split(raw, "\n")
 	inServices := false
 	serviceIndent := -1
+	propIndent := -1
+	inVolumes := false
 	current := ""
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
@@ -388,6 +431,8 @@ func summarizeCompose(raw string) composeSummary {
 			inServices = trim == "services:"
 			current = ""
 			serviceIndent = -1
+			propIndent = -1
+			inVolumes = false
 			continue
 		}
 		if !inServices {
@@ -399,13 +444,27 @@ func summarizeCompose(raw string) composeSummary {
 		if serviceIndent >= 0 && indent == serviceIndent && strings.HasSuffix(trim, ":") && !strings.HasPrefix(trim, "-") {
 			current = strings.TrimSuffix(trim, ":")
 			out.Services = append(out.Services, current)
+			propIndent = -1
+			inVolumes = false
 			continue
 		}
-		if m := composeImageRe.FindStringSubmatch(line); m != nil && current != "" {
+		if current == "" || indent <= serviceIndent {
+			continue
+		}
+		if !strings.HasPrefix(trim, "-") && strings.Contains(trim, ":") {
+			if propIndent < 0 || indent <= propIndent {
+				propIndent = indent
+				key := strings.TrimSpace(strings.SplitN(trim, ":", 2)[0])
+				inVolumes = key == "volumes"
+			}
+		}
+		if m := composeImageRe.FindStringSubmatch(line); m != nil {
 			out.Images[current] = strings.Trim(m[1], `"'`)
 		}
-		if m := composeVolumeRe.FindStringSubmatch(line); m != nil && current != "" {
-			out.Volumes = append(out.Volumes, struct{ source, target string }{m[1], m[2]})
+		if inVolumes {
+			if m := composeVolumeRe.FindStringSubmatch(line); m != nil {
+				out.Volumes = append(out.Volumes, struct{ source, target string }{m[1], m[2]})
+			}
 		}
 	}
 	for _, img := range out.Images {
@@ -494,7 +553,9 @@ func (s *Server) appendRestoreLog(rec restoreRecord) {
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		log.Printf("alcove: geri yükleme günlüğü kaydedilemedi: %v", err)
+		return
 	}
+	s.invalidateMaintenanceOverview()
 }
 
 func latestRestore(items []restoreRecord) *restoreRecord {
@@ -553,9 +614,11 @@ func (s *Server) buildBackupOverview(ctx context.Context) backupOverview {
 			// Eski bağlantı kayıtları (silinmiş uygulamalar) yedek kapsamına dahil edilmez.
 			continue
 		}
-		active, _, _, rerr := s.compose.ReadComposeForManage(ctx, st.Name)
-		if rerr != nil {
-			active = ""
+		var active string
+		if composePath != "" {
+			if raw, rerr := docker.ReadComposeFile(composePath); rerr == nil {
+				active = raw
+			}
 		}
 		sum := summarizeCompose(active)
 		app := backupApp{
@@ -708,6 +771,13 @@ func (s *Server) computeMaintenanceOverview(ctx context.Context) maintenanceOver
 	}
 }
 
+func (s *Server) invalidateMaintenanceOverview() {
+	s.maintOvMu.Lock()
+	s.maintOv = nil
+	s.maintOvAt = time.Time{}
+	s.maintOvMu.Unlock()
+}
+
 func (s *Server) storeMaintenanceOverview(snap maintenanceOverviewSnapshot) {
 	s.maintOvMu.Lock()
 	copySnap := snap
@@ -832,9 +902,15 @@ func (s *Server) buildUpdatesOverviewFromPrep(ctx context.Context, backup *backu
 		imgByRef[normalizeImageRef(it.Image)] = it
 	}
 	for _, st := range stacks {
-		active, _, _, rerr := s.compose.ReadComposeForManage(ctx, st.Name)
-		if rerr != nil || active == "" {
-			active = ""
+		composePath := st.ComposePath
+		if composePath == "" {
+			composePath = st.ExternalComposePath
+		}
+		var active string
+		if composePath != "" {
+			if raw, rerr := docker.ReadComposeFile(composePath); rerr == nil {
+				active = raw
+			}
 		}
 		cs := summarizeCompose(active)
 		item := updateItem{
@@ -881,9 +957,9 @@ func (s *Server) buildUpdatesOverviewFromPrep(ctx context.Context, backup *backu
 				}
 			}
 		}
-		if st.UpdateAvailable {
+		if st.UpdateAvailable && len(item.Affected) == 0 {
 			for _, svc := range cs.Services {
-				if !seenServices[svc] && len(item.Affected) == 0 {
+				if !seenServices[svc] {
 					seenServices[svc] = true
 					item.Affected = append(item.Affected, svc)
 				}
@@ -904,6 +980,13 @@ func normalizeImageRef(ref string) string {
 	if i := strings.Index(ref, "@"); i >= 0 {
 		ref = ref[:i]
 	}
+	for _, prefix := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/"} {
+		if strings.HasPrefix(ref, prefix) {
+			ref = strings.TrimPrefix(ref, prefix)
+			break
+		}
+	}
+	ref = strings.TrimPrefix(ref, "library/")
 	lastSlash := strings.LastIndex(ref, "/")
 	if strings.LastIndex(ref, ":") <= lastSlash {
 		ref += ":latest"
@@ -1120,8 +1203,12 @@ func securityConfigFindings(s *Server) []securityFinding {
 	} else {
 		add("process-user", "ok", "Alcove ayrıcalıksız kullanıcı", "Süreç UID "+strconv.Itoa(os.Geteuid())+" ile çalışıyor.", "Değişiklik gerekmiyor.", "Servis süreç sahibi yönetici hesabından farklı olmalı.")
 	}
-	host, _, _ := strings.Cut(strings.TrimSpace(s.cfg.Listen), ":")
-	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+	listen := strings.TrimSpace(s.cfg.Listen)
+	host, _, splitErr := net.SplitHostPort(listen)
+	if splitErr != nil {
+		host = strings.Trim(listen, "[]")
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "*" {
 		add("listen", "warn", "Alcove tüm arayüzlerde dinliyor", "ALCOVE_LISTEN="+s.cfg.Listen+"; dinleme tüm ağ arayüzlerini kapsıyor. Port yayımlamak tek başına internete açıklık kanıtı değildir.", "Dış erişimi NPM/Tailscale ve güvenlik duvarıyla sınırla; yalnız gerekli arayüzde dinletmeyi değerlendir.", "ss -ltnp ile dinleyen adres/port ve güvenlik duvarı kuralını doğrula.")
 	} else {
 		add("listen", "ok", "Alcove sınırlı arayüzde dinliyor", "ALCOVE_LISTEN="+s.cfg.Listen+".", "Değişiklik gerekmiyor.", "ss -ltnp ile aynı adres görülmeli.")
@@ -1182,13 +1269,68 @@ func cleanAbsolutePath(raw string) (string, error) {
 	return p, nil
 }
 
+// resolvePathAllowMissing resolves symlinks on the deepest existing ancestor
+// of p and rejoins the remaining non-existent suffix.
+func resolvePathAllowMissing(p string) (string, error) {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || !filepath.IsAbs(clean) {
+		return clean, errors.New("mutlak yol gerekli")
+	}
+	cur := clean
+	var missing []string
+	for {
+		_, err := os.Lstat(cur)
+		if err == nil {
+			real, rerr := filepath.EvalSymlinks(cur)
+			if rerr != nil {
+				return "", rerr
+			}
+			for i := len(missing) - 1; i >= 0; i-- {
+				real = filepath.Join(real, missing[i])
+			}
+			return filepath.Clean(real), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean, nil
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func resolveOrClean(p string) string {
+	p = filepath.Clean(strings.TrimSpace(p))
+	if p == "" || p == "." || !filepath.IsAbs(p) {
+		return p
+	}
+	if r, err := resolvePathAllowMissing(p); err == nil {
+		return r
+	}
+	return p
+}
+
+func isTopLevelPath(p string) bool {
+	trimmed := strings.Trim(filepath.Clean(p), "/")
+	if trimmed == "" {
+		return true
+	}
+	return len(strings.Split(trimmed, "/")) < 2
+}
+
 func targetIsEmpty(path string) (bool, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, errors.New("hedef sembolik bağlantı olamaz")
 	}
 	if !info.IsDir() {
 		return false, errors.New("hedef mevcut bir dosya; boş bir dizin seç")
@@ -1236,7 +1378,23 @@ func (s *Server) handleMaintenanceRestore(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "hedef klasör geçersiz: "+err.Error())
 		return
 	}
-	if len(strings.Split(strings.TrimPrefix(target, "/"), "/")) == 0 || target == "/home" || target == "/tmp" || target == "/var" || target == "/etc" || target == "/usr" {
+	if isTopLevelPath(target) {
+		writeErr(w, http.StatusBadRequest, "hedef ayrı ve boş bir klasör olmalı")
+		return
+	}
+	if li, lerr := os.Lstat(target); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+		writeErr(w, http.StatusBadRequest, "hedef sembolik bağlantı olamaz")
+		return
+	} else if lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
+		writeErr(w, http.StatusBadRequest, "hedef klasör doğrulanamadı: "+lerr.Error())
+		return
+	}
+	resolvedTarget, err := resolvePathAllowMissing(target)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "hedef klasör çözümlenemedi: "+err.Error())
+		return
+	}
+	if isTopLevelPath(resolvedTarget) {
 		writeErr(w, http.StatusBadRequest, "hedef ayrı ve boş bir klasör olmalı")
 		return
 	}
@@ -1263,22 +1421,26 @@ func (s *Server) handleMaintenanceRestore(w http.ResponseWriter, r *http.Request
 	}
 	active, _ := s.compose.ListStacks(r.Context())
 	for _, st := range active {
-		if pathsOverlap(target, st.ComposePath) || (st.ExternalComposePath != "" && pathsOverlap(target, st.ExternalComposePath)) {
-			writeErr(w, http.StatusConflict, "hedef etkin bir Compose dosyasıyla çakışıyor")
+		if st.ComposePath != "" && pathsOverlap(resolvedTarget, resolveOrClean(filepath.Dir(st.ComposePath))) {
+			writeErr(w, http.StatusConflict, "hedef etkin bir Compose diziniyle çakışıyor")
+			return
+		}
+		if st.ExternalComposePath != "" && pathsOverlap(resolvedTarget, resolveOrClean(filepath.Dir(st.ExternalComposePath))) {
+			writeErr(w, http.StatusConflict, "hedef etkin bir Compose diziniyle çakışıyor")
 			return
 		}
 	}
-	if pathsOverlap(target, s.cfg.StacksDir) || pathsOverlap(target, s.cfg.DataDir) {
+	if pathsOverlap(resolvedTarget, resolveOrClean(s.cfg.StacksDir)) || pathsOverlap(resolvedTarget, resolveOrClean(s.cfg.DataDir)) {
 		writeErr(w, http.StatusConflict, "hedef etkin yığın veya veri diziniyle çakışıyor")
 		return
 	}
 	for _, p := range info.PlanPaths {
-		if pathsOverlap(target, p) {
+		if pathsOverlap(resolvedTarget, resolveOrClean(p)) {
 			writeErr(w, http.StatusConflict, "hedef bir yedek planı yoluyla çakışıyor; etkin veriyi ezmeyen ayrı bir hedef seç")
 			return
 		}
 	}
-	if info.RepoPath != "" && pathsOverlap(target, info.RepoPath) {
+	if info.RepoPath != "" && pathsOverlap(resolvedTarget, resolveOrClean(info.RepoPath)) {
 		writeErr(w, http.StatusConflict, "hedef yedek deposuyla çakışıyor; ayrı bir hedef seç")
 		return
 	}
@@ -1290,7 +1452,11 @@ func (s *Server) handleMaintenanceRestore(w http.ResponseWriter, r *http.Request
 		At: time.Now().UTC().Format(time.RFC3339), RepoID: repoID, SnapshotID: snapshotID,
 		Include: include, Target: target, SourceID: info.SourceID, SourceType: info.SourceType, SourceName: info.SourceName,
 	}
-	out, rerr := s.resticRestore(r.Context(), info.RepoURI, info.Password, snapshotID, include, target)
+	jobID := s.jobs.Start("backup-restore", "Yedek geri yükleniyor: "+snapshotID, target)
+	restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
+	defer restoreCancel()
+	out, rerr := s.resticRestore(restoreCtx, info.RepoURI, info.Password, snapshotID, include, target)
+	s.jobs.Finish(jobID, out, rerr)
 	if rerr != nil {
 		rec.Status = "failed"
 		rec.Error = rerr.Error()

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/akdrhmz/alcove/internal/files"
 	"github.com/akdrhmz/alcove/internal/store"
@@ -264,16 +265,17 @@ func (s *Server) requireFilePath(w http.ResponseWriter, sess store.Session, moun
 	return true
 }
 
-// memberRealPathAllowed checks the symlink-resolved target too, so a symlink
-// inside an assigned folder cannot point at an administrator-only folder in
-// the same files root.
-func (s *Server) memberRealPathAllowed(folders []string, rel string) bool {
+// resolveMemberRealRel resolves symlinks (walking up to the deepest existing
+// ancestor for non-existent targets) and canonicalizes on-disk casing under
+// the files root. It returns ("", false) when the path cannot be resolved or
+// escapes the files root.
+func (s *Server) resolveMemberRealRel(rel string) (string, bool) {
 	if s.files == nil {
-		return true
+		return rel, true
 	}
 	full, _, err := s.files.Resolve(rel)
 	if err != nil {
-		return false
+		return "", false
 	}
 	root := filepath.Clean(s.files.Root())
 	probe := full
@@ -283,14 +285,14 @@ func (s *Server) memberRealPathAllowed(folders []string, rel string) bool {
 		if _, lerr := os.Lstat(probe); lerr == nil {
 			resolved, rerr := filepath.EvalSymlinks(probe)
 			if rerr != nil {
-				return false
+				return "", false
 			}
 			real = resolved
 			break
 		}
 		parent := filepath.Dir(probe)
 		if parent == probe {
-			return false
+			return "", false
 		}
 		suffix = append([]string{filepath.Base(probe)}, suffix...)
 		probe = parent
@@ -298,28 +300,44 @@ func (s *Server) memberRealPathAllowed(folders []string, rel string) bool {
 	real = filepath.Join(append([]string{real}, suffix...)...)
 	relReal, err := filepath.Rel(root, real)
 	if err != nil || relReal == ".." || strings.HasPrefix(relReal, ".."+string(os.PathSeparator)) {
-		return false
+		return "", false
 	}
 	if canon, ok := canonicalOnDiskRel(root, real); ok {
-		return store.MemberPathAllowed(folders, canon)
+		return canon, true
 	}
 	if relReal == "." {
 		relReal = ""
 	}
-	return store.MemberPathAllowed(folders, filepath.ToSlash(relReal))
+	return filepath.ToSlash(relReal), true
 }
 
-// canonicalOnDiskRel replaces each component of full (which must sit under
-// root) with the actual on-disk directory entry name, matching
-// case-insensitively when the filesystem does. A case-insensitive filesystem
-// then cannot show one spelling to the policy check and another to the kernel.
+// memberRealPathAllowed checks the symlink-resolved target too, so a symlink
+// inside an assigned folder cannot point at an administrator-only folder in
+// the same files root.
+func (s *Server) memberRealPathAllowed(folders []string, rel string) bool {
+	if s.files == nil {
+		return true
+	}
+	realRel, ok := s.resolveMemberRealRel(rel)
+	if !ok {
+		return false
+	}
+	return store.MemberPathAllowed(folders, realRel)
+}
+
+// canonicalOnDiskRel replaces each existing component of full (which must sit
+// under root) with the actual on-disk directory entry name, matching
+// case-insensitively when the filesystem does. For a non-existent leaf/suffix
+// being created or uploaded, the canonicalized prefix found so far is kept and
+// the remaining segments are appended verbatim.
 func canonicalOnDiskRel(root, full string) (string, bool) {
 	rel, err := filepath.Rel(root, full)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", false
 	}
 	cur := root
-	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+	segs := strings.Split(filepath.ToSlash(rel), "/")
+	for i, seg := range segs {
 		if seg == "" || seg == "." {
 			continue
 		}
@@ -333,12 +351,18 @@ func canonicalOnDiskRel(root, full string) (string, bool) {
 				found = e.Name()
 				break
 			}
-			if found == "" && strings.EqualFold(e.Name(), seg) {
+			if found == "" && segmentFoldEqual(e.Name(), seg) {
 				found = e.Name()
 			}
 		}
 		if found == "" {
-			return "", false
+			for _, rest := range segs[i:] {
+				if rest == "" || rest == "." {
+					continue
+				}
+				cur = filepath.Join(cur, rest)
+			}
+			break
 		}
 		cur = filepath.Join(cur, found)
 	}
@@ -352,6 +376,13 @@ func canonicalOnDiskRel(root, full string) (string, bool) {
 	return filepath.ToSlash(out), true
 }
 
+func segmentFoldEqual(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	return strings.ToLowerSpecial(unicode.TurkishCase, a) == strings.ToLowerSpecial(unicode.TurkishCase, b)
+}
+
 // memberPathPolicyAllows applies the member's include/exclude rules to both
 // the requested spelling and the actual on-disk spelling of rel.
 func (s *Server) memberPathPolicyAllows(folders []string, rel string) bool {
@@ -362,7 +393,10 @@ func (s *Server) memberPathPolicyAllows(folders []string, rel string) bool {
 		return true
 	}
 	full, norm, err := s.files.Resolve(rel)
-	if err != nil || norm == "" {
+	if err != nil {
+		return false
+	}
+	if norm == "" {
 		return true
 	}
 	if canon, ok := canonicalOnDiskRel(filepath.Clean(s.files.Root()), full); ok && canon != norm {
@@ -386,6 +420,17 @@ func (s *Server) requireFileTree(w http.ResponseWriter, sess store.Session, rel 
 	if store.MemberSubtreeExcluded(access.Folders, rel) {
 		writeErr(w, http.StatusForbidden, "bu klasörün altında hariç tutulan klasör var; işlem yapılamaz")
 		return false
+	}
+	if s.files != nil {
+		realRel, ok := s.resolveMemberRealRel(rel)
+		if !ok {
+			writeErr(w, http.StatusForbidden, "bu klasöre erişim izniniz yok")
+			return false
+		}
+		if store.MemberSubtreeExcluded(access.Folders, realRel) {
+			writeErr(w, http.StatusForbidden, "bu klasörün altında hariç tutulan klasör var; işlem yapılamaz")
+			return false
+		}
 	}
 	return true
 }

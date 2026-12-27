@@ -40,6 +40,7 @@ type SSHResolver func(id string) (host string, port int, user string, ok bool)
 type Runner struct {
 	enabled       bool
 	defaultCwd    string
+	ptySem        chan struct{}
 	mu            sync.RWMutex
 	sshResolver   SSHResolver
 	sshKnownHosts string
@@ -84,7 +85,7 @@ func NewRunner(enabled bool, defaultCwd string) *Runner {
 			defaultCwd = "/"
 		}
 	}
-	return &Runner{enabled: enabled, defaultCwd: defaultCwd}
+	return &Runner{enabled: enabled, defaultCwd: defaultCwd, ptySem: make(chan struct{}, maxPTYSessions)}
 }
 
 func (r *Runner) Enabled() bool      { return r.enabled }
@@ -170,9 +171,7 @@ func (r *Runner) runHost(ctx context.Context, cwd, cmdStr string) (ExecResult, e
 	exitCode := 0
 	if err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			exitCode = ee.ExitCode()
-		} else if errors.Is(tctx.Err(), context.DeadlineExceeded) {
+		if errors.Is(tctx.Err(), context.DeadlineExceeded) {
 			return ExecResult{
 				Target:     "host",
 				Cwd:        cwd,
@@ -180,6 +179,8 @@ func (r *Runner) runHost(ctx context.Context, cwd, cmdStr string) (ExecResult, e
 				ExitCode:   124,
 				DurationMs: dur,
 			}, nil
+		} else if errors.As(err, &ee) {
+			exitCode = ee.ExitCode()
 		} else {
 			return ExecResult{}, err
 		}
@@ -229,6 +230,14 @@ func (r *Runner) runContainer(ctx context.Context, containerID, cmdStr string) (
 	defer cancel()
 
 	cmd := exec.CommandContext(tctx, bin, "exec", containerID, "sh", "-c", cmdStr)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
 	var buf limitedBuffer
 	buf.max = maxOutputSize
 	cmd.Stdout = &buf
@@ -241,10 +250,10 @@ func (r *Runner) runContainer(ctx context.Context, containerID, cmdStr string) (
 	exitCode := 0
 	if err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			exitCode = ee.ExitCode()
-		} else if errors.Is(tctx.Err(), context.DeadlineExceeded) {
+		if errors.Is(tctx.Err(), context.DeadlineExceeded) {
 			return ExecResult{Target: containerID, Output: buf.String() + "\n[zaman aşımı: 30s]\n", ExitCode: 124, DurationMs: dur}, nil
+		} else if errors.As(err, &ee) {
+			exitCode = ee.ExitCode()
 		} else {
 			return ExecResult{}, err
 		}
@@ -258,12 +267,15 @@ func (r *Runner) runContainer(ctx context.Context, containerID, cmdStr string) (
 }
 
 type limitedBuffer struct {
+	mu        sync.Mutex
 	b         bytes.Buffer
 	max       int
 	truncated bool
 }
 
 func (l *limitedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.b.Len() >= l.max {
 		l.truncated = true
 		return len(p), nil
@@ -278,6 +290,8 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (l *limitedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.truncated {
 		return l.b.String() + "\n[... çıktı 256 KB sınırında kısaltıldı ...]\n"
 	}

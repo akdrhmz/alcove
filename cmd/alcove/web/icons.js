@@ -110,17 +110,6 @@ export function guessContainerMeta(name, image) {
   return { icon: 'box', tone: 'sky', logo: '' };
 }
 
-export function fileIconName(kind) {
-  switch (kind) {
-    case 'dir': return 'folder';
-    case 'image': return 'image';
-    case 'video': return 'video';
-    case 'audio': return 'music';
-    case 'archive': return 'archive';
-    default: return 'file';
-  }
-}
-
 let _visUid = 0;
 
 function folderGlyph(name) {

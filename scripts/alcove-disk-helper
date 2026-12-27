@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # Alcove disk bölümü bağlama yardımcısı — yalnız root çalışır.
 # Mantık Alcove ikilisinin içindedir (openat2 tabanlı; doğrulama ile mount
 # arasındaki sembolik bağlantı yarışı yoktur).
@@ -6,6 +6,6 @@
 #   alcove-disk-helper mount <aygıt> <hedef-klasör>
 #   alcove-disk-helper unmount <hedef-klasör>
 # Kurulum ve sudoers kuralı: docs/DISK-ATAMA.md
-set -euo pipefail
+set -eu
 [ "$(id -u)" -eq 0 ] || { echo "alcove-disk-helper: root olarak çalıştırılmalı" >&2; exit 1; }
-exec /usr/local/bin/alcove disk-helper "$@"
+exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/alcove disk-helper "$@"

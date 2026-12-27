@@ -27,6 +27,7 @@ var ErrArchiveExists = errors.New("bu isimde bir dosya zaten var")
 
 type zipStats struct {
 	files int
+	dirs  int
 	bytes int64
 }
 
@@ -189,6 +190,11 @@ func (m *Manager) streamZipTo(w io.Writer, relPaths []string, skip func(full str
 		if it.linfo.IsDir() {
 			prefix := ""
 			if !singleDir {
+				stats.dirs++
+				if stats.dirs > MaxExtractDirs {
+					_ = zw.Close()
+					return fmt.Errorf("arşiv klasörü sayısı sınırı (%d) aşıldı", MaxExtractDirs)
+				}
 				prefix = uniqueZipName(used, path.Base(it.norm)+"/", true)
 				hdr := &zip.FileHeader{
 					Name:     prefix,
@@ -252,6 +258,10 @@ func (m *Manager) walkAddZip(zw *zip.Writer, dirFull, zipPrefix string, depth in
 		if linfo.IsDir() {
 			if depth+1 > MaxZipDepth {
 				return fmt.Errorf("klasör derinlik sınırı (%d) aşıldı", MaxZipDepth)
+			}
+			stats.dirs++
+			if stats.dirs > MaxExtractDirs {
+				return fmt.Errorf("arşiv klasörü sayısı sınırı (%d) aşıldı", MaxExtractDirs)
 			}
 			cleanDir, ok := cleanZipEntryName(relEntry, true)
 			if !ok {

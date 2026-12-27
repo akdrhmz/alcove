@@ -1,6 +1,6 @@
-import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg217";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg220";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 const SECTIONS = [
   ['alcove', 'Alcove', 'download'],
@@ -70,24 +70,23 @@ function computedTotal(alcove, system, images, store) {
   return (alcove?.update_available ? 1 : 0) + (Number(system?.count) || 0) + orphanImages + imageStacks.size + store.length;
 }
 
+let updateCenterSeq = 0;
+
 export function updateCenterCount() {
   const hc = state.updateCheck;
   const sys = state.serverUpdates;
   const img = state.imageUpdates;
-  const store = (state.stacks || []).filter((s) => s && s.update_available);
   if (state.updateCenter) {
     const c = state.updateCenter;
     const live = computedTotal(c.alcove, c.system, c.images, c.store?.items || []);
     return Math.max(live, 0);
   }
-  return (hc?.update_available ? 1 : 0) + (Number(sys?.count) || 0) + (Number(img?.updates) || 0) + store.length;
+  return Math.max(computedTotal(hc, sys, img, storeItems(state.stacks)), 0);
 }
 
 export async function loadUpdateCenter(force = false) {
-  if (state.updateCenterLoading) {
-    if (!force) return;
-    state.updateCenterLoading = false;
-  }
+  if (state.updateCenterLoading && !force) return;
+  const seq = ++updateCenterSeq;
   state.updateCenterLoading = true;
   state.updateCenterError = '';
   if (isWinVisible('updatecenter')) render();
@@ -100,6 +99,7 @@ export async function loadUpdateCenter(force = false) {
       api(`/api/stacks${q}`),
       api('/api/updates/scan-settings'),
     ]);
+    if (seq !== updateCenterSeq) return;
     const hc = hcRes.status === 'fulfilled' ? hcRes.value : { error: hcRes.reason?.message || 'sürüm bilgisi alınamadı' };
     const sys = sysRes.status === 'fulfilled' ? sysRes.value : { error: sysRes.reason?.message || 'paket güncellemeleri okunamadı', count: 0, packages: [] };
     const img = imgRes.status === 'fulfilled' ? imgRes.value : { error: imgRes.reason?.message || 'imaj güncellemeleri okunamadı', updates: 0, items: [] };
@@ -123,11 +123,13 @@ export async function loadUpdateCenter(force = false) {
     if (stOk) state.stacks = stacks;
     if (scanRes.status === 'fulfilled' && scanRes.value) state.updateScan = scanRes.value;
   } catch (err) {
+    if (seq !== updateCenterSeq) return;
     state.updateCenterError = err.message || 'Güncelleme bilgileri yüklenemedi';
   } finally {
-    state.updateCenterLoading = false;
-    if (isWinVisible('updatecenter')) render();
-    else render();
+    if (seq === updateCenterSeq) {
+      state.updateCenterLoading = false;
+      render();
+    }
   }
 }
 
@@ -233,7 +235,9 @@ function renderImages(c) {
             <div class="upd-card-title"><span class="upd-card-ic">${icon('box', 18)}</span><div><strong class="mono upd-image-name">${esc(it.image)}</strong><span class="cell-sub">${stacks.length ? `Etkilenen: ${esc(stacks.join(', '))}` : 'Bağlı stack bulunamadı'}</span></div></div>
             <div class="upd-meta-row"><span>Yerel <span class="mono">${esc(shortDigest(it.local_digest))}</span></span><span>${icon('arrowUp', 12)} <span class="mono">${esc(shortDigest(it.remote_digest))}</span></span></div>
           </div>
-          ${stacks.length ? `<button type="button" class="btn btn-primary btn-sm" data-upd-stack="${esc(stacks[0])}" ${state.updateCenterAction === stacks[0] ? 'disabled' : ''}>${state.updateCenterAction === stacks[0] ? 'Güncelleniyor…' : `${icon('download', 14)} Güncelle`}</button>` : '<span class="badge">Stack yok</span>'}
+          ${stacks.length
+            ? `<div class="upd-card-actions">${stacks.map((st) => `<button type="button" class="btn btn-primary btn-sm" data-upd-stack="${esc(st)}" ${state.updateCenterAction === st ? 'disabled' : ''}>${state.updateCenterAction === st ? 'Güncelleniyor…' : `${icon('download', 14)} ${stacks.length > 1 ? esc(st) : 'Güncelle'}`}</button>`).join('')}</div>`
+            : '<span class="badge">Stack yok</span>'}
         </article>`;
       }).join('')}
     </div>

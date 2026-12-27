@@ -26,7 +26,12 @@ Anahtar yalnız konsola yazılır (güvenlik gereği dosyaya yazılmaz): `journa
 - `command -v docker` boşsa Docker kurulu değil: sistem modunda `sudo ./install.sh` (Docker kurulumunu yapar) veya dağıtım belgeleri.
 - `docker info` izin hatası veriyorsa kullanıcı `docker` grubunda değildir: `sudo usermod -aG docker $USER`, sonra **oturumu kapatıp açın** (veya `newgrp docker`). Servisi yeniden başlatmak grubu yenilemez.
 - `docker compose version` hata veriyorsa Compose v2 eksik: Debian/Ubuntu `docker-compose-v2`, Fedora `docker-compose`, Arch `docker-compose`.
+- `bind source path does not exist` hatası `data` dizinini gösteriyorsa Compose'u çalıştıran dizinde `mkdir -p data` yapın. Daha önce oluşturulmuş bir dizinde `ALCOVE_UID` ve `ALCOVE_GID` ile eşleşen kullanıcının yazma izni olmalı.
 - `--user` modunda Docker **kurulmaz**, yalnız söket erişimi kontrol edilir.
+
+## Sistem güncellemesi veya yeniden başlatma doğru parolayla reddediliyor
+
+Alcove, parolayı yalnız sudo doğrulamasına verir ve yönetim komutunu ayrı çalıştırır. Bu akış normal sudo yetki önbelleğine ihtiyaç duyar. Özel sudoers politikası bunu kapatıyorsa (örneğin `timestamp_timeout=0`), güncellemeyi ve yeniden başlatmayı sunucuda doğrudan yapın; Alcove için sudo politikanızı gevşetmeniz gerekmez.
 
 ## Disk bölümü bağlama çalışmıyor
 
@@ -39,6 +44,7 @@ Anahtar yalnız konsola yazılır (güvenlik gereği dosyaya yazılmaz): `journa
 
 - Kurulum doğrulanamayan indirmeyi **iptal eder** (özet uyuşmazsa ikili kurulmaz). Ağ/proxy engeli varsa çıktıdaki hatayı kontrol edin; elle kurulumda `ALCOVE_RCLONE_BIN` / `ALCOVE_TRIVY_BIN` ile yolu belirtin.
 - Trivy "bulunamadı" diyorsa ikili `ALCOVE_FILES_ROOT` içinde olabilir; güvenlik gereği oradaki ikililer reddedilir. `/usr/local/bin` gibi kök sahipli bir yere kurun ya da `ALCOVE_TRIVY_BIN` verin.
+- rclone yapılandırması için “atomik olarak değiştirilemedi” hatası alıyorsanız, konteynerde `rclone.conf` dosyasını tek başına bağlamak yerine, yazılabilir veri dizinini bağlayın. Alcove hata durumunda eski dosyanın üstüne yazmaz.
 
 ## `--build` derlenmiyor
 

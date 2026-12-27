@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/akdrhmz/alcove/internal/docker"
+	"github.com/akdrhmz/alcove/internal/netguard"
 	"github.com/akdrhmz/alcove/internal/store"
 )
 
@@ -111,6 +112,9 @@ func validateNPMURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", errors.New("NPM adresi http:// veya https:// ile tam bir adres olmalı")
 	}
+	if u.User != nil {
+		return "", errors.New("NPM adresi kullanıcı/parola içermemeli")
+	}
 	host := u.Hostname()
 	ip := net.ParseIP(host)
 	local := strings.EqualFold(host, "localhost") || (ip != nil && (ip.IsLoopback() || ip.IsPrivate()))
@@ -118,6 +122,17 @@ func validateNPMURL(raw string) (string, error) {
 		return "", errors.New("uzak NPM adresi için https zorunlu; yerel ağ adresleri http olabilir")
 	}
 	return raw, nil
+}
+
+var npmHTTPClient = &http.Client{
+	Timeout: 6 * time.Second,
+	Transport: &http.Transport{
+		DialContext:     netguard.NonLinkLocalDialContext,
+		IdleConnTimeout: 30 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
 }
 
 func npmHTTP(ctx context.Context, method, target string, payload any, token string) ([]byte, int, error) {
@@ -139,8 +154,7 @@ func npmHTTP(ctx context.Context, method, target string, payload any, token stri
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := &http.Client{Timeout: 6 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := npmHTTPClient.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("NPM bağlantısı kurulamadı: %w", err)
 	}
@@ -438,6 +452,7 @@ func (s *Server) handleNPMSave(w http.ResponseWriter, r *http.Request, _ store.S
 		return
 	}
 	s.npmMu.Lock()
+	s.proxyGen++
 	s.npmCfg = cfg
 	s.npmConfigured = true
 	s.npmLastSync = time.Time{}
@@ -466,6 +481,7 @@ func (s *Server) handleNPMDelete(w http.ResponseWriter, r *http.Request, _ store
 		return
 	}
 	s.npmMu.Lock()
+	s.proxyGen++
 	s.npmCfg = npmConfig{}
 	s.npmConfigured = false
 	s.npmMappings = nil

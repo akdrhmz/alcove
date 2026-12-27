@@ -300,3 +300,32 @@ func TestCopyReadOnlyDirectoryAndStrictMoveCopy(t *testing.T) {
 		t.Fatal("source changed after rejected strict copy")
 	}
 }
+
+func TestExtractZipDuplicateEntryDoesNotOverwriteOExcl(t *testing.T) {
+	root := t.TempDir()
+	m, err := NewManager(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupZip := filepath.Join(root, "dup.zip")
+	createTestZip(t, dupZip, func(zw *zip.Writer) {
+		w1, err := zw.Create("same.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w1.Write([]byte("first"))
+		w2, err := zw.Create("same.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w2.Write([]byte("second"))
+	})
+	count, err := m.ExtractZip("dup.zip", "out")
+	if err != nil || count != 1 {
+		t.Fatalf("ExtractZip dup: count=%d err=%v, want count=1 nil", count, err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "out", "same.txt"))
+	if err != nil || string(got) != "first" {
+		t.Fatalf("O_EXCL should keep first entry, got %q err=%v", got, err)
+	}
+}

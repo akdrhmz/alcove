@@ -105,7 +105,7 @@ func folderPathCovers(parent, child string) bool {
 
 // normalizeMemberFolders canonicalizes member folder rules. A value beginning
 // with "!" is an exclusion inside an included subtree (for example
-// "Belgeler" + "!Belgeler/İŞKUR"); exclusions are kept only when nested under
+// "Belgeler" + "!Belgeler/İzinler"); exclusions are kept only when nested under
 // an include, are deduplicated, and never live in a separate API field so old
 // state files stay readable.
 func normalizeMemberFolders(items []string) ([]string, error) {
@@ -571,17 +571,20 @@ func (s *Store) DeleteFamilyUser(username string) error {
 	}
 	s.state.Widgets = keptWidgets
 	// Drop any per-user preference rows for the removed member.
+	key := settingsKey(canonical)
 	if s.state.UserPrefs != nil {
-		for key := range s.state.UserPrefs {
-			if strings.EqualFold(key, canonical) {
-				delete(s.state.UserPrefs, key)
+		delete(s.state.UserPrefs, key)
+		for k := range s.state.UserPrefs {
+			if strings.EqualFold(k, canonical) {
+				delete(s.state.UserPrefs, k)
 			}
 		}
 	}
 	if s.state.UserMobilePrefs != nil {
-		for key := range s.state.UserMobilePrefs {
-			if strings.EqualFold(key, canonical) {
-				delete(s.state.UserMobilePrefs, key)
+		delete(s.state.UserMobilePrefs, key)
+		for k := range s.state.UserMobilePrefs {
+			if strings.EqualFold(k, canonical) {
+				delete(s.state.UserMobilePrefs, k)
 			}
 		}
 	}
@@ -627,7 +630,7 @@ func (s *Store) ChangePasswordFor(username, keepToken, currentPass, newPass stri
 	}
 	got, err := hashPassword(currentPass, salt)
 	if err != nil || subtle.ConstantTimeCompare([]byte(got), []byte(expectedHash)) != 1 {
-		return errors.New("mevcut parola hatalı")
+		return ErrProfilePasswordWrong
 	}
 	newSalt := make([]byte, 16)
 	if _, err := rand.Read(newSalt); err != nil {
@@ -641,15 +644,17 @@ func (s *Store) ChangePasswordFor(username, keepToken, currentPass, newPass stri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if isAdmin {
-		if s.state.Admin == nil || !strings.EqualFold(s.state.Admin.Username, canonical) {
-			return errors.New("yönetici hesabı yok")
+		if s.state.Admin == nil || !strings.EqualFold(s.state.Admin.Username, canonical) ||
+			s.state.Admin.PasswordSalt != saltHex || s.state.Admin.PasswordHash != expectedHash {
+			return errors.New("hesap değişti, tekrar deneyin")
 		}
 		s.state.Admin.PasswordSalt = hex.EncodeToString(newSalt)
 		s.state.Admin.PasswordHash = newHash
 	} else {
 		i := s.memberIndexLocked(canonical)
-		if i < 0 {
-			return errors.New("hesap bulunamadı")
+		if i < 0 || s.state.Users[i].Disabled ||
+			s.state.Users[i].PasswordSalt != saltHex || s.state.Users[i].PasswordHash != expectedHash {
+			return errors.New("hesap değişti, tekrar deneyin")
 		}
 		s.state.Users[i].PasswordSalt = hex.EncodeToString(newSalt)
 		s.state.Users[i].PasswordHash = newHash
@@ -767,7 +772,7 @@ func (s *Store) CompleteFirstPassword(username, keepToken, currentPass, newPass 
 	}
 	got, err := hashPassword(currentPass, salt)
 	if err != nil || subtle.ConstantTimeCompare([]byte(got), []byte(expectedHash)) != 1 {
-		return nil, errors.New("mevcut parola hatalı")
+		return nil, ErrProfilePasswordWrong
 	}
 	newSalt := make([]byte, 16)
 	if _, err := rand.Read(newSalt); err != nil {
@@ -785,7 +790,8 @@ func (s *Store) CompleteFirstPassword(username, keepToken, currentPass, newPass 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i = s.memberIndexLocked(canonical)
-	if i < 0 || !s.state.Users[i].MustChangePassword {
+	if i < 0 || s.state.Users[i].Disabled || !s.state.Users[i].MustChangePassword ||
+		s.state.Users[i].PasswordSalt != saltHex || s.state.Users[i].PasswordHash != expectedHash {
 		return nil, errors.New("ilk giriş parola değişikliği zaten tamamlandı")
 	}
 	member := &s.state.Users[i]
@@ -830,11 +836,17 @@ func MemberPathAllowed(folders []string, rel string) bool {
 			continue
 		}
 		f = strings.ReplaceAll(f, "\\", "/")
-		if f == "." || f == "" {
+		if f == "" {
+			continue
+		}
+		if f == "." {
 			allowed = true
 			continue
 		}
 		f = strings.TrimPrefix(path.Clean("/"+f), "/")
+		if f == "" {
+			continue
+		}
 		if clean == f || strings.HasPrefix(clean, f+"/") {
 			allowed = true
 		}
@@ -946,23 +958,36 @@ func (s *Store) SavePrefsForUser(profile, username string, p Preferences) (Prefe
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.Admin != nil && strings.EqualFold(s.state.Admin.Username, username) {
+		oldPrefs := s.state.Prefs
+		oldMobile := clonePrefsPtr(s.state.MobilePrefs)
 		if profile == "mobile" {
 			cp := p
 			s.state.MobilePrefs = &cp
 		} else {
 			s.state.Prefs = p
 		}
-		if err := s.saveLocked(); err != nil {
-			return p, err
-		}
 		if err := s.writeAdminSettings(); err != nil {
+			s.state.Prefs = oldPrefs
+			s.state.MobilePrefs = oldMobile
 			return p, err
 		}
 		return p, nil
 	}
-	key := settingsKey(username)
-	if strings.TrimSpace(username) == "" {
+	i := s.memberIndexLocked(username)
+	if i < 0 {
 		return p, fmt.Errorf("kullanıcı bulunamadı")
+	}
+	canonical := s.state.Users[i].Username
+	key := settingsKey(canonical)
+	settings := s.memberSettings(key)
+	if profile == "mobile" {
+		cp := p
+		settings.Mobile = &cp
+	} else {
+		settings.Desktop = p
+	}
+	if err := writeUserSettings(s.userSettingsPath(canonical), settings); err != nil {
+		return p, err
 	}
 	if s.state.UserPrefs == nil {
 		s.state.UserPrefs = map[string]Preferences{}
@@ -975,12 +1000,6 @@ func (s *Store) SavePrefsForUser(profile, username string, p Preferences) (Prefe
 		s.state.UserMobilePrefs[key] = &cp
 	} else {
 		s.state.UserPrefs[key] = p
-	}
-	if err := s.saveLocked(); err != nil {
-		return p, err
-	}
-	if err := s.writeMemberSettings(username); err != nil {
-		return p, err
 	}
 	return p, nil
 }

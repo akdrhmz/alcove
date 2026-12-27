@@ -38,6 +38,7 @@ const (
 type Server struct {
 	cfg               config.Config
 	store             *store.Store
+	setupTokenMu      sync.Mutex
 	setupToken        string
 	docker            *docker.Client
 	compose           *docker.ComposeManager
@@ -86,6 +87,8 @@ type Server struct {
 	cloudShareMu      sync.Mutex
 	cloudShareCache   map[string]*cloudShareCacheEntry
 	npmMu             sync.Mutex
+	proxySyncMu       sync.Mutex
+	proxyGen          uint64
 	npmCfg            npmConfig
 	npmConfigured     bool
 	npmMappings       []npmMapping
@@ -108,6 +111,8 @@ type Server struct {
 	maintOv           *maintenanceOverviewSnapshot
 	maintOvAt         time.Time
 	maintOvRefreshing bool
+	sysUpgradeMu      sync.Mutex
+	sysUpgrading      bool
 	secMu             sync.Mutex
 	secLoaded         bool
 	secReport         *securityCenterReport
@@ -492,11 +497,13 @@ func (s *Server) cachedEngineInfo(r *http.Request) docker.EngineInfo {
 	if info.Available && s.compose != nil {
 		info.ComposeAvailable, info.ComposeVersion = s.compose.ComposeStatus(r.Context())
 	}
-	s.engineMu.Lock()
-	s.engineCache = info
-	s.engineCacheAt = time.Now()
-	s.engineCacheOK = true
-	s.engineMu.Unlock()
+	if r.Context().Err() == nil {
+		s.engineMu.Lock()
+		s.engineCache = info
+		s.engineCacheAt = time.Now()
+		s.engineCacheOK = true
+		s.engineMu.Unlock()
+	}
 	return info
 }
 
@@ -676,10 +683,12 @@ func (s *Server) handleServerUpdates(w http.ResponseWriter, r *http.Request, _ s
 	s.pkgUpdateMu.Unlock()
 
 	res := system.CheckUpdates(r.Context())
-	s.pkgUpdateMu.Lock()
-	s.pkgUpdateCache = &res
-	s.pkgUpdateAt = time.Now()
-	s.pkgUpdateMu.Unlock()
+	if r.Context().Err() == nil && res.Error == "" {
+		s.pkgUpdateMu.Lock()
+		s.pkgUpdateCache = &res
+		s.pkgUpdateAt = time.Now()
+		s.pkgUpdateMu.Unlock()
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -814,19 +823,56 @@ func (s *Server) handleUploadWallpaper(w http.ResponseWriter, r *http.Request, _
 		writeErr(w, http.StatusBadRequest, "yalnızca JPG, PNG veya WebP görselleri desteklenir")
 		return
 	}
-	for _, old := range []string{".jpg", ".png", ".webp"} {
-		_ = os.Remove(filepath.Join(s.cfg.DataDir, "wallpaper"+old))
-	}
 	dst := filepath.Join(s.cfg.DataDir, "wallpaper"+ext)
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(s.cfg.DataDir, "wallpaper-*.tmp")
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() { _ = os.Remove(tmpPath) }
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		cleanupTmp()
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		cleanupTmp()
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, old := range []string{".jpg", ".png", ".webp"} {
+		if old != ext {
+			_ = os.Remove(filepath.Join(s.cfg.DataDir, "wallpaper"+old))
+		}
 	}
 	profile := requestPrefsProfile(r)
 	prefs := s.store.GetPrefsFor(profile)
 	prefs.Wallpaper = "custom"
 	prefs.WallpaperURL = "/api/wallpaper?v=" + strconv.FormatInt(time.Now().Unix(), 10)
-	saved, _ := s.store.SavePrefsFor(profile, prefs)
+	saved, err := s.store.SavePrefsFor(profile, prefs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, saved)
 }
 

@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -34,6 +36,9 @@ func (s *Server) shareSummary(sh store.FileShare) (string, int) {
 		if s.cloud == nil {
 			return "", 0
 		}
+		if sh.IsDir && sh.PassHash != "" {
+			return "", 0
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), cloudShareTimeout)
 		defer cancel()
 		if sh.IsDir {
@@ -51,7 +56,7 @@ func (s *Server) shareSummary(sh store.FileShare) (string, int) {
 		return "", 0
 	}
 	if sh.IsDir {
-		if _, tf, ts, err := s.files.WalkShareEntries(sh.Path, 0); err == nil {
+		if _, tf, ts, err := s.files.WalkShareEntriesSkip(sh.Path, 0, s.shareSkip(sh)); err == nil {
 			return formatShareBytes(ts), tf
 		}
 		return "", 0
@@ -184,18 +189,11 @@ func (s *Server) handlePublicCloudDirGet(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if sh.PassHash != "" {
-		_, totalFiles, totalSize, err := s.walkCloudShare(ctx, sh.Remote, sh.Path, 0)
-		if err != nil {
-			s.renderShareError(w, http.StatusNotFound, "Klasör bulunamadı", "Paylaşılan klasör artık bulutta mevcut değil.")
-			return
-		}
 		s.renderSharePage(w, http.StatusOK, sharePageData{
 			Title:       sh.Name,
 			Token:       tok,
 			FileName:    sh.Name,
-			FileSize:    formatShareBytes(totalSize),
 			IsDir:       true,
-			TotalFiles:  totalFiles,
 			ExpiryText:  formatShareExpiry(sh.ExpiresAt),
 			LimitText:   formatShareLimit(sh.Downloads, sh.MaxDownloads),
 			HasPassword: true,
@@ -297,7 +295,8 @@ func (s *Server) serveConsumedCloudDirZip(w http.ResponseWriter, r *http.Request
 	}
 	setZipDownloadHeaders(w, sanitizeZipDownloadName(consumed.Name))
 	zw := zip.NewWriter(w)
-	if err := s.addCloudDirToZip(ctx, zw, consumed.Remote, consumed.Path, ""); err != nil {
+	stats := &cloudZipStats{}
+	if err := s.addCloudDirToZip(ctx, zw, consumed.Remote, consumed.Path, "", 0, stats); err != nil {
 		_ = zw.Close()
 		abortStream(w, err)
 		return
@@ -307,7 +306,45 @@ func (s *Server) serveConsumedCloudDirZip(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (s *Server) addCloudDirToZip(ctx context.Context, zw *zip.Writer, remote, dir, rel string) error {
+const (
+	cloudZipMaxDepth = 16
+	cloudZipMaxFiles = 2000
+	cloudZipMaxBytes = int64(1 << 30)
+)
+
+type cloudZipStats struct {
+	files int
+	bytes int64
+}
+
+type cloudZipLimitWriter struct {
+	w     io.Writer
+	stats *cloudZipStats
+	limit int64
+}
+
+func (lw *cloudZipLimitWriter) Write(p []byte) (int, error) {
+	remaining := lw.limit - lw.stats.bytes
+	if remaining <= 0 {
+		return 0, errors.New("bulut arşivi boyut sınırı (1 GiB) aşıldı")
+	}
+	if int64(len(p)) > remaining {
+		n, err := lw.w.Write(p[:remaining])
+		lw.stats.bytes += int64(n)
+		if err != nil {
+			return n, err
+		}
+		return n, errors.New("bulut arşivi boyut sınırı (1 GiB) aşıldı")
+	}
+	n, err := lw.w.Write(p)
+	lw.stats.bytes += int64(n)
+	return n, err
+}
+
+func (s *Server) addCloudDirToZip(ctx context.Context, zw *zip.Writer, remote, dir, rel string, depth int, stats *cloudZipStats) error {
+	if depth > cloudZipMaxDepth {
+		return fmt.Errorf("bulut klasörü derinlik sınırı (%d) aşıldı", cloudZipMaxDepth)
+	}
 	entries, err := s.cloud.List(ctx, remote, dir)
 	if err != nil {
 		return err
@@ -322,10 +359,17 @@ func (s *Server) addCloudDirToZip(ctx context.Context, zw *zip.Writer, remote, d
 			childRel = rel + "/" + e.Name
 		}
 		if e.IsDir {
-			if err := s.addCloudDirToZip(ctx, zw, remote, child, childRel); err != nil {
+			if err := s.addCloudDirToZip(ctx, zw, remote, child, childRel, depth+1, stats); err != nil {
 				return err
 			}
 			continue
+		}
+		stats.files++
+		if stats.files > cloudZipMaxFiles {
+			return fmt.Errorf("bulut arşivi dosya sayısı sınırı (%d) aşıldı", cloudZipMaxFiles)
+		}
+		if e.Size > 0 && stats.bytes+e.Size > cloudZipMaxBytes {
+			return errors.New("bulut arşivi boyut sınırı (1 GiB) aşıldı")
 		}
 		hdr := &zip.FileHeader{Name: childRel, Method: zip.Deflate}
 		if e.ModTime > 0 {
@@ -335,7 +379,8 @@ func (s *Server) addCloudDirToZip(ctx context.Context, zw *zip.Writer, remote, d
 		if err != nil {
 			return err
 		}
-		if err := s.cloud.StreamFile(ctx, fw, remote, child); err != nil {
+		lw := &cloudZipLimitWriter{w: fw, stats: stats, limit: cloudZipMaxBytes}
+		if err := s.cloud.StreamFile(ctx, lw, remote, child); err != nil {
 			return err
 		}
 	}
@@ -412,8 +457,12 @@ func (s *Server) walkCloudShare(ctx context.Context, remote, base string, maxLis
 	out := make([]cloudShareWalkEntry, 0)
 	totalFiles := 0
 	totalSize := int64(0)
+	visited := 0
 	var walk func(dir, rel string, depth int) error
 	walk = func(dir, rel string, depth int) error {
+		if visited >= cloudShareMaxEntries || len(out) >= cloudShareMaxEntries {
+			return nil
+		}
 		if depth > 16 {
 			return errors.New("bulut klasörü çok derin")
 		}
@@ -422,9 +471,13 @@ func (s *Server) walkCloudShare(ctx context.Context, remote, base string, maxLis
 			return err
 		}
 		for _, e := range entries {
+			if visited >= cloudShareMaxEntries || len(out) >= cloudShareMaxEntries {
+				return nil
+			}
 			if invalidCloudShareName(e.Name) {
 				continue
 			}
+			visited++
 			child := joinCloudChild(dir, e.Name)
 			childRel := e.Name
 			if rel != "" {
@@ -440,9 +493,7 @@ func (s *Server) walkCloudShare(ctx context.Context, remote, base string, maxLis
 			if e.Size > 0 {
 				totalSize += e.Size
 			}
-			if len(out) < cloudShareMaxEntries {
-				out = append(out, cloudShareWalkEntry{RelPath: childRel, Size: e.Size, ModTime: e.ModTime})
-			}
+			out = append(out, cloudShareWalkEntry{RelPath: childRel, Size: e.Size, ModTime: e.ModTime})
 		}
 		return nil
 	}

@@ -54,4 +54,10 @@ install_restic
 reset_case ''
 install_restic
 [[ -z $calls && $warning == *ALCOVE_RESTIC_BIN* ]]
+
+if bash install.sh --port 08080 --help >/dev/null 2>&1; then
+  printf 'Expected --port 08080 to be rejected\n' >&2
+  exit 1
+fi
+diff -u scripts/alcove-disk-helper <(awk "/<<'HELPER'/{on=1;next} /^HELPER\$/{on=0} on" install.sh)
 printf '%s\n' 'Installer offline dependency tests passed.'

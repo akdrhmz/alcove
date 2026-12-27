@@ -352,7 +352,10 @@ func TestBackrestRestoreScopeUsesOnlySelectedRepoPlans(t *testing.T) {
 	br := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1.Backrest/ListSnapshots":
-			_ = json.NewEncoder(w).Encode(map[string]any{"snapshots": []map[string]any{{"id": "snap1", "unixTimeMs": "1798157228000"}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"snapshots": []map[string]any{
+				{"id": "snap1", "unixTimeMs": "1798157228000", "paths": []string{"/srv"}},
+				{"id": "snap-other", "unixTimeMs": "1798157228000", "paths": []string{"/other"}},
+			}})
 		default:
 			http.NotFound(w, r)
 		}

@@ -15,29 +15,52 @@ var catalogImageLine = regexp.MustCompile(`(?m)^[ \t]*image:[ \t]*["']?([^"'\s#]
 
 var numericVersion = regexp.MustCompile(`^[vV]?(\d+(?:\.\d+){0,3})(?:$|[-+])`)
 
-func refRepository(ref string) string {
+// splitCatalogImageTag separates repository and tag while ignoring colons and
+// slashes inside Compose variable expressions such as ${VERSION:-latest}.
+func splitCatalogImageTag(ref string) (repo, tag string) {
 	ref = strings.TrimSpace(ref)
 	if i := strings.Index(ref, "@"); i >= 0 {
 		ref = ref[:i]
 	}
-	lastSlash := strings.LastIndex(ref, "/")
-	if i := strings.LastIndex(ref, ":"); i > lastSlash {
-		ref = ref[:i]
+	depth := 0
+	lastSlash := -1
+	lastColon := -1
+	for i := 0; i < len(ref); i++ {
+		if ref[i] == '$' && i+1 < len(ref) && ref[i+1] == '{' {
+			depth++
+			i++
+			continue
+		}
+		if ref[i] == '}' && depth > 0 {
+			depth--
+			continue
+		}
+		if depth > 0 {
+			continue
+		}
+		if ref[i] == '/' {
+			lastSlash = i
+		} else if ref[i] == ':' {
+			lastColon = i
+		}
 	}
-	return ref
+	if lastColon > lastSlash {
+		return ref[:lastColon], ref[lastColon+1:]
+	}
+	return ref, ""
+}
+
+func refRepository(ref string) string {
+	repo, _ := splitCatalogImageTag(ref)
+	return repo
 }
 
 func versionFromRef(ref string) string {
-	ref = strings.TrimSpace(ref)
-	if i := strings.Index(ref, "@"); i >= 0 {
-		ref = ref[:i]
-	}
-	lastSlash := strings.LastIndex(ref, "/")
-	i := strings.LastIndex(ref, ":")
-	if i <= lastSlash {
+	_, tag := splitCatalogImageTag(ref)
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
 		return ""
 	}
-	tag := strings.TrimSpace(ref[i+1:])
 	if m := numericVersion.FindStringSubmatch(tag); m != nil {
 		return m[1]
 	}

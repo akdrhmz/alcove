@@ -328,3 +328,112 @@ func TestFetchOneDriveDriveInfo(t *testing.T) {
 		t.Fatal("expected error for HTTP 401")
 	}
 }
+
+func TestConfwritePlaintextSecretsAndReadErrorSafety(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "rclone.conf")
+
+	// Fake rclone binary that only handles `obscure -` and fails if called for plaintext keys.
+	fakeBin := filepath.Join(dir, "fake-rclone")
+	obscureLog := filepath.Join(dir, "obscure.log")
+	script := `#!/bin/sh
+if [ "$1" = "obscure" ]; then
+  val=$(cat)
+  printf '%s\n' "$val" >> "` + obscureLog + `"
+  printf 'OBSCURED_%s\n' "$val"
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// S3 secret_access_key and OAuth client_secret MUST be written in plaintext, while pass is obscured.
+	pairs := [][2]string{
+		{"type", "s3"},
+		{"access_key_id", "AKIA123"},
+		{"secret_access_key", "plain-s3-secret"},
+		{"client_secret", "plain-oauth-secret"},
+		{"pass", "my-pass"},
+	}
+	if err := updateRemoteSection(context.Background(), fakeBin, cfgPath, "s3box", pairs, true); err != nil {
+		t.Fatalf("updateRemoteSection: %v", err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := string(raw)
+	if !strings.Contains(cfg, "secret_access_key = plain-s3-secret\n") {
+		t.Fatalf("secret_access_key must be stored plaintext, got:\n%s", cfg)
+	}
+	if !strings.Contains(cfg, "client_secret = plain-oauth-secret\n") {
+		t.Fatalf("client_secret must be stored plaintext, got:\n%s", cfg)
+	}
+	if !strings.Contains(cfg, "pass = OBSCURED_my-pass\n") {
+		t.Fatalf("pass must be obscured, got:\n%s", cfg)
+	}
+	obsLog, _ := os.ReadFile(obscureLog)
+	if strings.Contains(string(obsLog), "plain-s3-secret") || strings.Contains(string(obsLog), "plain-oauth-secret") {
+		t.Fatalf("secret_access_key or client_secret must not be passed to rclone obscure: %s", obsLog)
+	}
+
+	// Unreadable existing config path (directory instead of file triggers EISDIR on ReadFile) must return error.
+	dirAsCfg := filepath.Join(dir, "unreadable.conf")
+	if err := os.Mkdir(dirAsCfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRemoteSection(context.Background(), fakeBin, dirAsCfg, "s3box", [][2]string{{"type", "s3"}}, true); err == nil {
+		t.Fatal("expected error when cfgPath cannot be read")
+	}
+}
+
+func TestBuildCreateAndUpdateArgsAuditFixes(t *testing.T) {
+	// Pretty-printed JSON token is compacted and client_id/client_secret work for non-drive OAuth providers.
+	args, err := buildCreateArgs(AddRemoteRequest{
+		Name:         "dbx1",
+		Type:         "dropbox",
+		Token:        "{\n  \"access_token\": \"tok123\",\n  \"token_type\": \"Bearer\"\n}",
+		ClientID:     "cid-1",
+		ClientSecret: "csec-1",
+	})
+	if err != nil {
+		t.Fatalf("buildCreateArgs dropbox with client creds and pretty token: %v", err)
+	}
+	want := []string{"config", "create", "dbx1", "dropbox", `token={"access_token":"tok123","token_type":"Bearer"}`, "client_id=cid-1", "client_secret=csec-1"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("got %v, want %v", args, want)
+	}
+
+	// buildUpdateArgs preserves custom sftp/smb port when req.Port is blank.
+	for _, tc := range []struct {
+		typ, savedPort, wantPort string
+	}{
+		{"sftp", "2222", "2222"},
+		{"smb", "1445", "1445"},
+		{"sftp", "", "22"},
+		{"smb", "", "445"},
+	} {
+		vals := map[string]string{"type": tc.typ, "host": "nas.local", "port": tc.savedPort, "user": "u"}
+		pairs, err := buildUpdateArgs(tc.typ, AddRemoteRequest{Host: "nas.local"}, vals)
+		if err != nil {
+			t.Fatalf("buildUpdateArgs(%s): %v", tc.typ, err)
+		}
+		gotPort := ""
+		for i := 0; i+1 < len(pairs); i += 2 {
+			if pairs[i] == "port" {
+				gotPort = pairs[i+1]
+			}
+		}
+		if gotPort != tc.wantPort {
+			t.Errorf("%s savedPort=%q: got port %q, want %q", tc.typ, tc.savedPort, gotPort, tc.wantPort)
+		}
+	}
+
+	// UploadFile rejects "/".
+	m := &Manager{dataDir: t.TempDir(), bin: "/bin/true"}
+	if err := m.UploadFile(context.Background(), "box", "", "/", strings.NewReader("x")); err == nil {
+		t.Fatal("expected UploadFile to reject filename '/'")
+	}
+}

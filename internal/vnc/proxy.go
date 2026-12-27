@@ -1,8 +1,11 @@
 package vnc
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -11,14 +14,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akdrhmz/alcove/internal/netguard"
 	"github.com/akdrhmz/alcove/internal/ws"
 )
 
 const (
-	maxWSFrameBytes = 16 << 20 // 16 MiB safety cap for incoming frames
-	tcpCopyBufBytes = 32 << 10 // 32 KiB TCP -> WS chunk size
-	dialTimeout     = 5 * time.Second
-	detectTimeout   = 150 * time.Millisecond
+	maxWSFrameBytes  = 16 << 20 // 16 MiB safety cap for incoming frames
+	tcpCopyBufBytes  = 32 << 10 // 32 KiB TCP -> WS chunk size
+	dialTimeout      = 5 * time.Second
+	rfbBannerTimeout = 5 * time.Second
+	rfbBannerLen     = 12
+	detectTimeout    = 150 * time.Millisecond
+	wsWriteTimeout   = 10 * time.Second
+	wsReadTimeout    = 90 * time.Second
+	maxVNCSessions   = 8
+)
+
+var (
+	vncSem           = make(chan struct{}, maxVNCSessions)
+	errBlockedTarget = errors.New("bağlantı-yerel (link-local) IP adresi engellendi")
 )
 
 // LocalEndpoint describes an auto-detected local VNC server on loopback.
@@ -97,22 +111,100 @@ func DetectLocalVNC() []LocalEndpoint {
 	return out
 }
 
+func dialVNC(ctx context.Context, tcpAddr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(tcpAddr)
+	if err != nil {
+		return nil, err
+	}
+	var ips []net.IP
+	if parsed := net.ParseIP(host); parsed != nil {
+		ips = []net.IP{parsed}
+	} else {
+		addrs, lerr := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if len(addrs) == 0 {
+			return nil, errors.New("alan adı çözümlenemedi")
+		}
+		ips = make([]net.IP, 0, len(addrs))
+		for _, a := range addrs {
+			if a.Zone != "" {
+				return nil, errBlockedTarget
+			}
+			ips = append(ips, a.IP)
+		}
+	}
+	for _, ip := range ips {
+		if netguard.IsLinkLocalIP(ip) {
+			return nil, errBlockedTarget
+		}
+	}
+	dialer := net.Dialer{Timeout: dialTimeout}
+	var lastErr error
+	for _, ip := range ips {
+		conn, derr := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		if derr == nil {
+			return conn, nil
+		}
+		lastErr = derr
+	}
+	if lastErr == nil {
+		lastErr = errors.New("bağlantı kurulamadı")
+	}
+	return nil, lastErr
+}
+
 // ServeProxy upgrades the HTTP request to an RFC 6455 WebSocket (negotiating
 // the "binary" subprotocol when requested by noVNC) and bridges frames
 // bidirectionally to the target VNC TCP endpoint.
-func ServeProxy(w http.ResponseWriter, r *http.Request, tcpAddr string) {
+// validFn (optional) is re-checked while the session lives; when it returns
+// false (session locked, logged out, revoked, expired), the proxy closes immediately.
+func ServeProxy(w http.ResponseWriter, r *http.Request, tcpAddr string, validFn ...func() bool) {
+	var valid func() bool
+	if len(validFn) > 0 {
+		valid = validFn[0]
+	}
+	if valid != nil && !valid() {
+		http.Error(w, "oturum süresi dolmuş", http.StatusUnauthorized)
+		return
+	}
 	wsKey := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key"))
 	if wsKey == "" || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		http.Error(w, "WebSocket yükseltmesi gerekli", http.StatusUpgradeRequired)
 		return
 	}
 
-	// Dial TCP before hijacking so connection failures return a clean HTTP status.
-	tcpConn, err := net.DialTimeout("tcp", tcpAddr, dialTimeout)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("VNC sunucusuna bağlanılamadı (%s): %v", tcpAddr, err), http.StatusBadGateway)
+	select {
+	case vncSem <- struct{}{}:
+		defer func() { <-vncSem }()
+	default:
+		http.Error(w, "çok fazla eşzamanlı VNC oturumu", http.StatusTooManyRequests)
 		return
 	}
+
+	// Dial TCP before hijacking so connection failures return a clean HTTP status.
+	dialCtx, dialCancel := context.WithTimeout(r.Context(), dialTimeout)
+	tcpConn, err := dialVNC(dialCtx, tcpAddr)
+	dialCancel()
+	if err != nil {
+		if errors.Is(err, errBlockedTarget) {
+			http.Error(w, "hedef IP adresi engellendi", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "VNC sunucusuna bağlanılamadı", http.StatusBadGateway)
+		return
+	}
+
+	// Verify the target actually speaks RFB before upgrading or bridging any client frames.
+	var banner [rfbBannerLen]byte
+	_ = tcpConn.SetReadDeadline(time.Now().Add(rfbBannerTimeout))
+	if _, err := io.ReadFull(tcpConn, banner[:]); err != nil || !bytes.HasPrefix(banner[:], []byte("RFB ")) {
+		_ = tcpConn.Close()
+		http.Error(w, "hedef geçerli bir VNC (RFB) sunucusu değil", http.StatusBadGateway)
+		return
+	}
+	_ = tcpConn.SetReadDeadline(time.Time{})
 
 	subproto := ""
 	if wantsBinarySubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
@@ -138,7 +230,13 @@ func ServeProxy(w http.ResponseWriter, r *http.Request, tcpAddr string) {
 	sendFrame := func(opcode byte, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		_ = wsConn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
 		return ws.WriteFrame(wsConn, opcode, payload)
+	}
+
+	// Forward the verified 12-byte RFB server banner to the client before bridging.
+	if err := sendFrame(0x2, banner[:]); err != nil {
+		return
 	}
 
 	// Keep idle WebSocket sessions alive through reverse proxies (NPM/nginx default
@@ -154,11 +252,32 @@ func ServeProxy(w http.ResponseWriter, r *http.Request, tcpAddr string) {
 				return
 			case <-ticker.C:
 				if sendFrame(0x9, []byte("hc-keepalive")) != nil {
+					closeBoth()
 					return
 				}
 			}
 		}
 	}()
+
+	// Re-check session validity every second while the VNC session is open.
+	if valid != nil {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-keepaliveDone:
+					return
+				case <-ticker.C:
+					if !valid() {
+						_ = sendFrame(0x8, nil)
+						closeBoth()
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -188,8 +307,13 @@ func ServeProxy(w http.ResponseWriter, r *http.Request, tcpAddr string) {
 		defer closeBoth()
 		var fragmentOpcode byte
 		for {
+			_ = wsConn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 			fin, op, payload, rerr := ws.ReadFrame(brw.Reader, maxWSFrameBytes, true)
 			if rerr != nil {
+				return
+			}
+			if valid != nil && !valid() {
+				_ = sendFrame(0x8, nil)
 				return
 			}
 			switch op {

@@ -1,6 +1,6 @@
-import { api, closeModal, confirmDialog, render, showModal, toast } from "./app.js?v=pkg217";
-import { esc, state, uiLocale } from "./state.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, confirmDialog, render, showModal, toast } from "./app.js?v=pkg220";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 // Preserve disclosure state across silent/auto refreshes.
 const openMaintDetails = new Set();
@@ -23,15 +23,6 @@ function fmtWhen(iso) {
 function shortHash(h, n = 10) {
   if (!h) return '—';
   return h.length > n ? h.slice(0, n) + '…' : h;
-}
-
-function sevBadge(sev) {
-  const map = {
-    ok: ['ok', 'Uygun'], info: ['', 'Bilgi'], warn: ['warn', 'Dikkat'], high: ['err', 'Yüksek'], error: ['err', 'Hata'],
-    CRITICAL: ['err', 'Kritik'], HIGH: ['err', 'Yüksek'], MEDIUM: ['warn', 'Orta'], LOW: ['', 'Düşük'], UNKNOWN: ['', 'Bilinmiyor'],
-  };
-  const [cls, label] = map[sev] || ['', String(sev || '—')];
-  return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
 function maintTabCount(id, m) {
@@ -161,145 +152,6 @@ function renderBackupSection(m) {
         </details>`;
       }).join('')}
     </div>`;
-}
-
-function renderUpdatesSection(m) {
-  const u = m.updates || {};
-  const items = u.items || [];
-  const img = u.images || {};
-  return `
-    <section class="panel panel-pad maint-summary">
-      <div class="maint-summary-grid">
-        <div><span class="cell-sub">Güncelleme bekleyen proje</span><strong>${items.length}</strong></div>
-        <div><span class="cell-sub">İmaj taraması</span><strong>${img.checked_at ? fmtWhen(img.checked_at) : 'Henüz yok'}</strong></div>
-        <div><span class="cell-sub">Varsayılan kural</span><strong>Yalnız bildir</strong></div>
-      </div>
-      <p class="cell-sub maint-copy">Güncellemeler kendiliğinden uygulanmaz. Önce yedek kapsamı ve veri uyumluluğu kontrol edilir; uygulama sonrası yerel sağlık probu çalışır.</p>
-      ${img.error ? `<div class="maint-note maint-note-warn">${icon('info', 14)} İmaj taraması: ${esc(img.error)}</div>` : ''}
-    </section>
-    <div class="maint-list">
-      ${items.length === 0 ? `<div class="panel panel-pad empty-state">Güncelleme bekleyen proje yok.</div>` : items.map((it) => `
-        <article class="panel panel-pad maint-card">
-          <div class="maint-card-head">
-            <div><strong>${esc(it.stack)}</strong> <span class="cell-sub">${esc(it.installed || '?')} → ${esc(it.recommended || '?')}</span></div>
-            <div class="maint-badges">
-              <span class="badge">${esc(it.policy === 'notify' ? 'Yalnız bildir' : it.policy)}</span>
-              <span class="badge ${it.backup_ok ? 'ok' : 'warn'}">${it.backup_ok ? 'Yedek kapsandı' : 'Yedek kontrolü'}</span>
-            </div>
-          </div>
-          <div class="maint-meta">
-            <span>Etkilenen servisler: ${esc((it.affected_services || []).join(', ') || '—')}</span>
-            ${it.catalog_changed ? '<span class="badge">Katalog sürümü</span>' : ''}
-            ${it.digest_changed ? '<span class="badge">İmaj digest değişti</span>' : ''}
-          </div>
-          ${(it.images || []).map((im) => `<div class="cell-sub mono maint-image-line">${esc(im.service)} · ${esc(im.image)} · ${esc(shortHash(im.local_digest, 12))} → ${esc(shortHash(im.remote_digest, 12))}${im.error ? ' · ' + esc(im.error) : ''}</div>`).join('')}
-          <div class="maint-note">${icon('info', 14)} ${esc(it.release_notes || 'Sürüm notu yayınlanmadı.')}</div>
-          <div class="maint-note ${it.backup_ok ? '' : 'maint-note-warn'}">${icon('layers', 14)} ${esc(it.backup_note || 'Yedek durumu okunamadı')}${it.last_backup_at ? ` · son snapshot ${fmtWhen(it.last_backup_at)}` : ''}</div>
-          ${it.data_warning ? `<div class="maint-note maint-note-warn">${icon('database', 14)} ${esc(it.data_warning)}</div>` : ''}
-          <div class="maint-card-actions">
-            <button type="button" class="btn btn-primary btn-sm" data-maint-update="${esc(it.stack)}">${icon('upload', 13)} Güncelle</button>
-          </div>
-        </article>`).join('')}
-    </div>`;
-}
-
-function findingRows(list) {
-  if (!list?.length) return `<div class="cell-sub">Bulgu yok.</div>`;
-  const rank = { err: 0, warn: 1, info: 2, ok: 3 };
-  const sorted = [...list].sort((a, b) => (rank[b.severity] ?? -1) - (rank[a.severity] ?? -1));
-  return sorted.map((f) => {
-    const key = `finding:${f.id}:${f.target || ''}`;
-    return `
-    <article class="maint-finding">
-      <div class="maint-finding-head">
-        ${sevBadge(f.severity)}
-        <strong>${esc(f.title)}</strong>
-        ${f.target ? `<span class="badge">${esc(f.target)}</span>` : ''}
-      </div>
-      <div class="cell-sub maint-finding-detail">${esc(f.detail)}</div>
-      <details class="maint-disclosure maint-finding-more" ${detailKey(key)}${detailOpenAttr(key)}>
-        <summary>Düzeltme ve doğrulama</summary>
-        <div class="maint-fix"><span>Düzeltme:</span> ${esc(f.fix)}</div>
-        <div class="maint-fix"><span>Doğrulama:</span> ${esc(f.verify)}</div>
-      </details>
-    </article>`;
-  }).join('');
-}
-
-function renderSecuritySection(m) {
-  const s = m.security || {};
-  const h = s.host || {};
-  const findings = [...(s.config || []), ...(s.account || [])];
-  const securityUpdates = h.security_updates || [];
-  const warnCount = findings.filter((f) => ['warn', 'err', 'error', 'high', 'HIGH', 'CRITICAL'].includes(f.severity)).length;
-  const infoCount = findings.filter((f) => ['info', 'low', 'LOW', 'MEDIUM', 'UNKNOWN'].includes(f.severity)).length;
-  const okCount = findings.filter((f) => ['ok', 'OK'].includes(f.severity)).length;
-  return `
-    <section class="panel panel-pad maint-summary">
-      <div class="maint-summary-grid">
-        <div class="maint-stat"><span class="cell-sub">İşletim sistemi</span><strong>${esc(h.os_name || 'Bilinmiyor')}</strong><span class="cell-sub">${esc([h.os_version, h.os_codename].filter(Boolean).join(' · '))}</span></div>
-        <div class="maint-stat"><span class="cell-sub">Güvenlik güncellemesi</span><strong>${h.security_count || 0}</strong><span class="cell-sub">${esc(h.package_manager || '—')}${h.security_repo_present ? ' · güvenlik deposu var' : ' · güvenlik deposu görülmedi'}</span></div>
-        <div class="maint-stat"><span class="cell-sub">Yeniden başlatma</span><strong>${h.reboot_required ? 'Bekliyor' : 'Gerekmiyor'}</strong><span class="cell-sub">${esc((h.reboot_packages || []).slice(0, 4).join(', ') || '')}</span></div>
-      </div>
-      <div class="maint-health-row">
-        <span class="badge ${warnCount ? 'warn' : 'ok'}">${warnCount ? `${warnCount} dikkat` : 'Açık uyarı yok'}</span>
-        ${infoCount ? `<span class="badge">${infoCount} bilgi</span>` : ''}
-        ${okCount ? `<span class="badge ok">${okCount} uygun</span>` : ''}
-        <span class="cell-sub">${findings.length} yapılandırma/hesap bulgusu</span>
-      </div>
-      ${h.error ? `<div class="maint-note maint-note-warn">${icon('info', 14)} ${esc(h.error)}</div>` : ''}
-      <details class="maint-disclosure" ${detailKey('security-host-info')}${detailOpenAttr('security-host-info')}>
-        <summary>Destek ve paket ayrıntıları</summary>
-        <p class="cell-sub maint-copy">Destek durumu: ${esc(h.support_detail || 'Bilinmiyor')}</p>
-        ${securityUpdates.length ? `<div class="maint-subblock"><strong>Bekleyen güvenlik paketleri (${securityUpdates.length})</strong><div class="maint-package-list">${securityUpdates.slice(0, 30).map((p) => `<span class="badge">${esc(p.name)} ${esc(p.old_version || '')} → ${esc(p.new_version || '')}</span>`).join('')}</div></div>` : ''}
-        ${(s.notes || []).length ? (s.notes || []).map((n) => `<div class="cell-sub maint-copy">${esc(n)}</div>`).join('') : ''}
-      </details>
-    </section>
-
-    <section class="maint-section">
-      <h3 class="maint-h3">${icon('box', 16)} Uygulama imajları <span class="cell-sub maint-h3-note">${(s.images || []).length} imaj</span></h3>
-      <div class="panel panel-pad maint-rows">
-        ${(s.images || []).length === 0 ? `<div class="cell-sub">Konteyner imajı okunamadı.</div>` : (s.images || []).map((im) => `
-          <div class="maint-row">
-            <div class="maint-row-main">
-              <strong>${esc(im.name)}</strong>
-              <span class="cell-sub mono">${esc(im.image)}</span>
-            </div>
-            <div class="maint-badges">
-              ${im.report ? `<span class="badge ${im.stale ? 'warn' : 'ok'}">${im.stale ? 'Rapor eski' : 'Rapor bağlı'}</span>` : `<span class="badge warn">Taranmadı</span>`}
-            </div>
-            ${im.report ? `<div class="cell-sub maint-row-wide">Rapor: ${esc(im.report_file || '')} · ${fmtWhen(im.created_at)} · ${im.total || 0} bulgu${im.stale ? ' · eski rapor güncel sayılmaz' : ''}
-              <div class="maint-sev-row">${Object.entries(im.counts || {}).filter(([, n]) => n > 0).map(([k, n]) => `${sevBadge(k)} <span class="cell-sub">${n}</span>`).join(' ')}</div>
-            </div>` : `<span class="cell-sub maint-row-wide">Yerel Trivy raporu yok; güvenlik açığı durumu bilinmiyor.</span>`}
-          </div>`).join('')}
-      </div>
-    </section>
-
-    ${(s.reports || []).some((r) => r.findings?.length) ? `<section class="maint-section">
-      <h3 class="maint-h3">${icon('shield', 16)} Bulgular</h3>
-      <div class="maint-list">
-        ${(s.reports || []).map((r) => {
-          const key = `report:${r.file || r.artifact || ''}`;
-          return `
-          <details class="panel maint-card maint-app" ${detailKey(key)}${detailOpenAttr(key)}>
-            <summary class="maint-app-summary">
-              <span class="maint-app-title"><strong>${esc(r.artifact || 'Rapor')}</strong> <span class="cell-sub mono">${esc(shortHash(r.image_id, 16))}</span></span>
-              <span class="maint-app-sub cell-sub">${fmtWhen(r.created_at)}</span>
-              <span class="maint-badges">${r.stale ? '<span class="badge warn">Eski</span>' : '<span class="badge ok">Güncel</span>'}</span>
-            </summary>
-            <div class="maint-app-body">
-              <div class="cell-sub">Veri kaynağı: ${esc(r.file || '')} · ${fmtWhen(r.created_at)}</div>
-              <ul class="maint-findings-list">${(r.findings || []).map((f) => `<li>${sevBadge(f.severity)} <strong>${esc(f.id)}</strong> <span class="cell-sub">${esc(f.package)}${f.installed_version ? ' ' + esc(f.installed_version) : ''}${f.fixed_version ? ' → ' + esc(f.fixed_version) : ''}</span>${f.title ? ` <span class="cell-sub">· ${esc(f.title)}</span>` : ''}</li>`).join('')}</ul>
-            </div>
-          </details>`;
-        }).join('')}
-      </div>
-    </section>` : ''}
-
-    <section class="maint-section">
-      <h3 class="maint-h3">${icon('shield', 16)} Yapılandırma ve hesap</h3>
-      <div class="panel panel-pad maint-rows maint-findings">${findingRows(findings)}</div>
-    </section>`;
 }
 
 function renderSourcesSection() {
@@ -663,8 +515,12 @@ export function bindMaintenanceEvents() {
   }));
   if (state.maintenanceTab !== 'git') {
     autoRefreshTimer = setInterval(async () => {
+      if (!state.authenticated || state.locked || !isWinVisible('settings') || state.settingsTab !== 'maintenance' || state.maintenanceTab === 'git') {
+        clearInterval(autoRefreshTimer);
+        autoRefreshTimer = null;
+        return;
+      }
       if (document.visibilityState !== 'visible' || state.maintenanceLoading) return;
-      if (state.settingsTab !== 'maintenance' || state.maintenanceTab === 'git') return;
       if (document.getElementById('modal-root')?.children.length) return;
       const ae = document.activeElement;
       if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return;
@@ -672,24 +528,6 @@ export function bindMaintenanceEvents() {
     }, AUTO_REFRESH_MS);
   }
   document.querySelectorAll('[data-maint-restore]').forEach((b) => b.addEventListener('click', () => openRestoreModal(b.dataset.maintRestore)));
-  document.querySelectorAll('[data-maint-update]').forEach((b) => b.addEventListener('click', async () => {
-    const name = b.dataset.maintUpdate;
-    if (!name) return;
-    const ok = await confirmDialog(`${name} güncellenecek. Önce yedek kapsamı ve veri uyumluluğu kontrol edilmeli; güncelleme sonrası yerel sağlık probu çalışır.`, { title: 'Uygulamayı güncelle', confirmText: 'Güncelle', cancelText: 'Vazgeç', icon: 'upload' });
-    if (!ok) return;
-    b.disabled = true;
-    b.textContent = 'Güncelleniyor...';
-    try {
-      const res = await api(`/api/stacks/${encodeURIComponent(name)}/update`, { method: 'POST' });
-      const v = res.verification;
-      toast(v?.label ? `Güncelleme sonrası: ${v.label}` : 'Güncelleme tamamlandı');
-      await loadMaintenance(true);
-    } catch (err) {
-      toast(err.message || 'Güncelleme başarısız', 'err');
-      b.disabled = false;
-      b.textContent = 'Güncelle';
-    }
-  }));
   document.getElementById('maint-git-stack')?.addEventListener('change', (e) => {
     state.maintenanceGitStack = e.target.value || '';
     state.maintenanceGit = null;

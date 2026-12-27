@@ -1,10 +1,20 @@
 import RFB from '/vendor/novnc/rfb.js';
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from './vnc-touch.js?v=pkg220';
 
 const params = new URLSearchParams(location.search);
 const id = params.get('id') || '';
 const name = params.get('name') || 'Uzak Masaüstü';
 let scale = params.get('scale') !== '0';
 let incomingClipboard = '';
+let showKeys = false;
+let mouseMode = (() => {
+  try {
+    const saved = localStorage.getItem('alcove_vnc_mouse_mode');
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+  } catch {}
+  return isCoarsePointer();
+})();
 
 const $title = document.getElementById('title');
 const $status = document.getElementById('status');
@@ -17,6 +27,7 @@ const $authPass = document.getElementById('auth-pass');
 
 $title.textContent = name;
 document.title = `${name} — Alcove`;
+document.getElementById('btn-fit')?.classList.toggle('primary', scale);
 
 function promptVncClipboard() {
   return new Promise((resolve) => {
@@ -70,12 +81,77 @@ if (!id) {
     rfb.scaleViewport = scale;
     rfb.resizeSession = false;
 
+    const $stage = document.getElementById('stage');
+    const $keysBar = document.getElementById('keys-bar');
+    const $typeInput = document.getElementById('type-input');
+    const $btnMouse = document.getElementById('btn-mouse');
+    const $btnKeys = document.getElementById('btn-keys');
+    const $fabBar = document.getElementById('fab-bar');
+    const $fabMode = document.getElementById('fab-mode');
+
+    const touchpad = attachTouchpad({
+      container: $stage,
+      getCanvas: () => $host.querySelector('canvas'),
+      enabled: mouseMode,
+    });
+
+    const syncMouseUI = () => {
+      $btnMouse?.classList.toggle('primary', mouseMode);
+      if ($btnMouse) $btnMouse.textContent = mouseMode ? 'Fare Modu' : 'Dokunmatik';
+      $fabBar?.classList.toggle('is-mouse', mouseMode);
+      $fabMode?.classList.toggle('primary', mouseMode);
+      if ($fabMode) $fabMode.textContent = mouseMode ? 'Fare' : 'Dokun';
+    };
+    const setMouseMode = (on) => {
+      mouseMode = !!on;
+      try { localStorage.setItem('alcove_vnc_mouse_mode', mouseMode ? '1' : '0'); } catch {}
+      touchpad.setEnabled(mouseMode);
+      syncMouseUI();
+    };
+    syncMouseUI();
+
+    const sendKeyWithMods = (ks, code) => {
+      const mods = [...document.querySelectorAll('#keys-bar [data-mod].primary')].map((b) => {
+        if (b.dataset.mod === 'ctrl') return [0xFFE3, 'ControlLeft'];
+        if (b.dataset.mod === 'alt') return [0xFFE9, 'AltLeft'];
+        return [0xFFEB, 'MetaLeft'];
+      });
+      try {
+        for (const [mks, mcd] of mods) rfb.sendKey(mks, mcd, true);
+        rfb.sendKey(ks, code || '');
+        for (const [mks, mcd] of mods.slice().reverse()) rfb.sendKey(mks, mcd, false);
+      } catch {}
+    };
+
+    const kbdCtrl = bindMobileKeyboardInput($typeInput, {
+      onText: (txt) => sendUnicodeText(sendKeyWithMods, txt),
+      onBackspace: () => sendKeyWithMods(0xFF08, 'Backspace'),
+      onEnter: () => sendKeyWithMods(0xFF0D, 'Enter'),
+    });
+
+    const toggleKeyboard = () => {
+      if (showKeys && document.activeElement === $typeInput) {
+        showKeys = false;
+        if ($keysBar) $keysBar.hidden = true;
+        $btnKeys?.classList.remove('primary');
+        kbdCtrl.blur();
+        touchpad.syncCursor();
+        return;
+      }
+      showKeys = true;
+      if ($keysBar) $keysBar.hidden = false;
+      $btnKeys?.classList.add('primary');
+      kbdCtrl.focus();
+      touchpad.syncCursor();
+    };
+
     rfb.addEventListener('connect', () => {
       setStatus('ok', 'Bağlı');
       $auth.classList.remove('open');
       $authErr.textContent = '';
       const rb = document.getElementById('btn-reconnect');
       if (rb) rb.style.display = 'none';
+      touchpad.syncCursor();
     });
     rfb.addEventListener('credentialsrequired', () => {
       setStatus('warn', 'Parola gerekli');
@@ -106,7 +182,23 @@ if (!id) {
       scale = !scale;
       e.currentTarget.classList.toggle('primary', scale);
       try { rfb.scaleViewport = scale; } catch {}
+      touchpad.syncCursor();
     });
+    $btnMouse?.addEventListener('click', () => setMouseMode(!mouseMode));
+    $btnKeys?.addEventListener('click', toggleKeyboard);
+    document.getElementById('fab-kbd')?.addEventListener('click', toggleKeyboard);
+    document.getElementById('fab-mode')?.addEventListener('click', () => setMouseMode(!mouseMode));
+    document.getElementById('fab-rclick')?.addEventListener('click', () => {
+      if (!mouseMode) setMouseMode(true);
+      touchpad.rightClick();
+    });
+    document.querySelectorAll('#keys-bar [data-k]').forEach((b) => b.addEventListener('click', () => {
+      sendKeyWithMods(Number(b.dataset.ks) || 0, b.dataset.k || '');
+      if (showKeys) kbdCtrl.focus();
+    }));
+    document.querySelectorAll('#keys-bar [data-mod]').forEach((b) => b.addEventListener('click', () => {
+      b.classList.toggle('primary');
+    }));
     document.getElementById('btn-cad').addEventListener('click', () => {
       try { rfb.sendCtrlAltDel(); } catch {}
     });
@@ -129,7 +221,7 @@ if (!id) {
       if (document.fullscreenElement) { const p = document.exitFullscreen?.(); p?.catch?.(() => {}); }
       else document.documentElement.requestFullscreen?.().catch(() => {});
     });
-    window.addEventListener('beforeunload', () => { try { rfb.disconnect(); } catch {} });
+    window.addEventListener('beforeunload', () => { touchpad.destroy(); kbdCtrl.destroy(); try { rfb.disconnect(); } catch {} });
     $screen.addEventListener('pointerdown', () => rfb.focus?.());
   } catch (err) {
     setStatus('err', err?.message || 'noVNC başlatılamadı');

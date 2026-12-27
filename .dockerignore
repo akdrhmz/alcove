@@ -1,10 +1,15 @@
 .git
 .github
-gelistirme
+docs
+tests
+assets
+graphify-out
+scripts
+third_party
 data
 dist
 alcove
 *.log
-README.md
+*.md
 Makefile
 docker-compose.yml

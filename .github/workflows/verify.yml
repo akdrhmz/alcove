@@ -22,16 +22,23 @@ jobs:
         with:
           go-version: "1.26.12"
 
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
       - name: Check embedded JavaScript modules
         run: |
           for f in cmd/alcove/web/*.js; do node --input-type=module --check < "$f"; done
           node --test tests/*.test.mjs
 
-      - name: Check installer release download and dependencies
+      - name: Check installer, helper and compose config
         run: |
           bash -n install.sh
+          sh -n scripts/alcove-disk-helper
+          diff -u scripts/alcove-disk-helper <(awk "/<<'HELPER'/{on=1;next} /^HELPER\$/{on=0} on" install.sh)
           bash tests/install-release.sh
           bash tests/install-dependencies.sh
+          docker compose config -q
 
       - name: Vet
         run: go vet ./...
@@ -39,8 +46,9 @@ jobs:
       - name: Test with race detector
         run: go test -race -v ./...
 
-      - name: Build static binary (amd64 & arm64)
+      - name: Build static binary (amd64, arm64 & armv7)
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/alcove-linux-amd64 ./cmd/alcove
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/alcove-linux-arm64 ./cmd/alcove
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o dist/alcove-linux-armv7 ./cmd/alcove
           ls -lh dist/

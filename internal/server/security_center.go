@@ -169,11 +169,7 @@ func (s *Server) securityReportPath() string {
 }
 
 func (s *Server) securityTrivyCacheDir() string {
-	dir := strings.TrimSpace(s.cfg.TrivyDir)
-	if dir == "" {
-		dir = filepath.Join(s.securityDir(), "trivy")
-	}
-	return dir
+	return filepath.Join(s.securityDir(), "trivy-cache")
 }
 
 // securityTrivyBinary resolves the trivy executable. Paths inside the files
@@ -227,7 +223,7 @@ func (s *Server) safeTrivyCandidate(candidate string) bool {
 	if err != nil || !st.Mode().IsRegular() || st.Mode()&0o111 == 0 {
 		return false
 	}
-	if st.Mode()&0o002 != 0 {
+	if st.Mode()&0o022 != 0 {
 		return false
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
@@ -738,7 +734,16 @@ func (s *Server) scanImagePackages(ctx context.Context, bin, image string) ([]se
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, "image", "--image-src", "docker",
 		"--scanners", "vuln", "--pkg-types", "os", "--format", "json", "--quiet",
-		"--cache-dir", s.securityTrivyCacheDir(), "--timeout", "5m", image)
+		"--cache-dir", s.securityTrivyCacheDir(), "--timeout", "5m", "--", image)
+	sock := strings.TrimSpace(s.cfg.DockerSocket)
+	if s.docker != nil && strings.TrimSpace(s.docker.SocketPath()) != "" {
+		sock = strings.TrimSpace(s.docker.SocketPath())
+	}
+	if sock != "" {
+		if absSock, aerr := filepath.Abs(sock); aerr == nil {
+			cmd.Env = append(os.Environ(), "DOCKER_CONTEXT=", "DOCKER_HOST=unix://"+absSock, "CONTAINER_HOST=unix://"+absSock)
+		}
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := os.OpenFile(outPath, os.O_WRONLY|os.O_TRUNC, 0o600)

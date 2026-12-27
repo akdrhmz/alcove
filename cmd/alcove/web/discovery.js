@@ -59,16 +59,16 @@ export const guides = {
 // Map everyday words to the same automatic categories the catalog uses.
 // App membership is never listed here; new catalog entries inherit it.
 const topics = [
-  [/\b(fotograf\w*|resim\w*|album\w*|galeri\w*|photos?)\b/, ['@photos']],
+  [/\b(fotograf\w*|resim\w*|album\w*|galeri\w*|photos?)\b/, ['@photos'], /\b(fotograf\w*|resim\w*|galeri\w*|photos?)\b/],
   [/\b(medya|film\w*|dizi\w*|muzik\w*|sarki\w*|televizyon\w*|video\w*)\b/, ['@media']],
   [/\b(evrak\w*|belge\w*|fatura\w*|pdf\w*)\b/, ['@productivity']],
   [/\b(ev isleri|evimi yonet|akilli ev|ev)\b/, ['@smarthome']],
-  [/\b(sifre\w*|parola\w*|kasa|guvenlik)\b/, ['@security']],
+  [/\b(sifre\w*|parola\w*|kasa|guvenlik)\b/, ['@security'], /\b(sifre\w*|parola\w*|kasa|password\w*|vault\w*)\b/],
   [/\b(reklam\w*|pihole|adguard|ag\w*|network)\b/, ['@network']],
   [/\b(indir\w*|torrent\w*)\b/, ['@media']],
   [/\b(sunucu\w* izle\w*|izleme|monitoring)\b/, ['@monitoring']],
   [/\b(bulut\w*|depolama\w*|cloud|dosya\w*)\b/, ['@storage']],
-  [/\b(yapay zeka|ai|llm|sohbet)\b/, ['@ai']],
+  [/\b(yapay zeka|ai|llm|sohbet)\b/, ['@ai'], /\b(yapay zeka|ollama|openai|llm|ai)\b/],
   [/\b(butce\w*|harcama\w*|not\w*)\b/, ['@productivity']],
 ];
 
@@ -111,11 +111,15 @@ export function newestIndex(versions) {
 export function storeMatcher(query) {
   const q = fold(query);
   if (!q) return () => true;
-  const tokens = topics.filter(([pattern]) => pattern.test(q)).flatMap(([, keys]) => keys);
-  const cats = new Set(tokens.filter(k => k.startsWith('@')).map(k => k.slice(1)));
-  return a => cats.has(String(a.category || '').toLowerCase()) ||
-    fold([a.id, a.name, a.category, a.image, a.summary, a.tagline_tr, a.tagline_en,
-      a.desc_tr, a.desc_en, guides[a.id]?.[0]].join(' ')).includes(q);
+  const matched = topics.filter(([pattern]) => pattern.test(q));
+  const cats = new Set(matched.flatMap(([, keys]) => keys).filter(k => k.startsWith('@')).map(k => k.slice(1)));
+  const textPatterns = matched.map(([, , textRe]) => textRe).filter(Boolean);
+  return a => {
+    if (cats.has(String(a.category || '').toLowerCase())) return true;
+    const hay = fold([a.id, a.name, a.category, a.image, a.summary, a.tagline_tr, a.tagline_en,
+      a.desc_tr, a.desc_en, guides[a.id]?.[0]].join(' '));
+    return hay.includes(q) || textPatterns.some(re => re.test(hay));
+  };
 }
 
 // Auto-detection is deliberately exact and advisory. A project is offered as

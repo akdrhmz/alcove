@@ -1,14 +1,16 @@
-import { allJobs, api, bindJobsPopEvents, closeModal, confirmDialog, dropLocalSession, loadCoreData, lockScreen, logoutOnServer, pollJobsNow, releaseBackGuard, render, showModal, syncBackGuard, toast, updateJobsUI } from "./app.js?v=pkg217";
-import { containerCtxItems, loadResources, openLogsModal, patchSystemWindow, renderDockerWindow, renderSystemWindow } from "./docker.js?v=pkg217";
-import { loadFiles, loadFilesMeta, renderFilesWindow } from "./files.js?v=pkg217";
-import { connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, renderTerminalWindow, renderVncWindow } from "./remote.js?v=pkg217";
-import { persistPrefs, renderSettingsWindow } from "./settings.js?v=pkg217";
-import { renderSecurityWindow } from "./security.js?v=pkg217";
-import { loadUpdateCenter, renderUpdateCenterWindow, updateCenterCount } from "./updates.js?v=pkg217";
-import { $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, fmtBytes, fmtRate, fmtUptime, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resolveDockLayout, runtime, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg217";
-import { loadStore, openInstallModal, renderStoreWindow } from "./store.js?v=pkg217";
-import { readAvatarFile } from "./avatar-utils.js?v=pkg217";
-import { guessContainerMeta, icon } from "/icons.js?v=pkg217";
+import { allJobs, api, bindJobsPopEvents, closeModal, confirmDialog, copyText, dropLocalSession, loadCoreData, lockScreen, logoutOnServer, pollJobsNow, releaseBackGuard, render, showModal, syncBackGuard, toast, updateJobsUI } from "./app.js?v=pkg220";
+import { containerCtxItems, loadResources, openLogsModal, patchSystemWindow, renderDockerWindow, renderSystemWindow } from "./docker.js?v=pkg220";
+import { loadFiles, loadFilesMeta, renderFilesWindow } from "./files.js?v=pkg220";
+import { connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, renderTerminalWindow, renderVncWindow } from "./remote.js?v=pkg220";
+import { persistPrefs, renderSettingsWindow } from "./settings.js?v=pkg220";
+import { renderSecurityWindow } from "./security.js?v=pkg220";
+import { loadUpdateCenter, renderUpdateCenterWindow, updateCenterCount } from "./updates.js?v=pkg220";
+import { $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, fmtBytes, fmtRate, fmtUptime, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resolveDockLayout, runtime, safeHttpURL, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta } from "./state.js?v=pkg220";
+import { loadStore, openInstallModal, renderStoreWindow } from "./store.js?v=pkg220";
+import { readAvatarFile } from "./avatar-utils.js?v=pkg220";
+import { guessContainerMeta, icon } from "/icons.js?v=pkg220";
+
+const APP_OVERRIDE_TONES = new Set(['sky', 'emerald', 'violet', 'amber', 'rose']);
 
 const $toastRoot = document.getElementById('toast-root');
 
@@ -223,7 +225,7 @@ function appInCategory(it, catId) {
 
 function toggleDesktopEdit(force) {
   const next = typeof force === 'boolean' ? force : !state.desktopEdit;
-  if (next && state.win) closeWin();
+  if (next && state.win) minimizeWin();
   state.desktopEdit = next;
   if (!next) state.dockEditOpen = false;
   render();
@@ -745,6 +747,47 @@ function desktopAppsSignature() {
   return `${!!eng.available}|${eng.runtime || ''}|${cs}||${bms}|${npx}`;
 }
 
+function desktopWidgetView(admin = state.isAdmin) {
+  const hiddenSet = new Set(state.prefs.hidden_widgets || []);
+  const allVisibleWidgets = orderedWidgetIds().filter((id) => (admin || id.startsWith('cw:')) && !hiddenSet.has(id));
+  const totalCustomWidgets = allVisibleWidgets.filter((id) => id.startsWith('cw:')).length;
+  const maxCollapsedCustom = 4;
+  let customSeen = 0;
+  const visibleWidgets = [];
+  for (const id of allVisibleWidgets) {
+    if (id.startsWith('cw:')) {
+      if (!state.widgetsExpanded && customSeen >= maxCollapsedCustom) continue;
+      customSeen++;
+    }
+    visibleWidgets.push(id);
+  }
+  const collapsedExtra = (!state.widgetsExpanded && totalCustomWidgets > maxCollapsedCustom) ? totalCustomWidgets - maxCollapsedCustom : 0;
+  const canCollapseCustom = state.widgetsExpanded && totalCustomWidgets > maxCollapsedCustom;
+  return { visibleWidgets, collapsedExtra, canCollapseCustom, hiddenCount: hiddenSet.size };
+}
+
+function renderDesktopWidgetGridInner(h, disks, rootDisk, running, view = desktopWidgetView()) {
+  const { visibleWidgets, collapsedExtra, canCollapseCustom } = view;
+  return `${visibleWidgets.map((id) => renderWidgetCard(id, h, disks, rootDisk, running)).join('')}
+      ${(collapsedExtra > 0 || canCollapseCustom) ? `<div class="widget-more-wrap">
+        <span class="widget-more-rule" aria-hidden="true"></span>
+        <button type="button" class="widget-more-btn${state.widgetsExpanded ? ' is-expanded' : ''}" id="btn-widgets-expand" aria-expanded="${state.widgetsExpanded ? 'true' : 'false'}" aria-controls="desktop-widget-grid" title="${state.widgetsExpanded ? 'Widget’ları daralt' : 'Gizli widget’ları göster'}">
+          <span class="widget-more-title">${state.widgetsExpanded ? 'Widget’ları daralt' : `${collapsedExtra} gizli widget daha göster`}</span>
+          <span class="widget-more-chev" aria-hidden="true">${icon('chevronDown', 15)}</span>
+        </button>
+        <span class="widget-more-rule" aria-hidden="true"></span>
+      </div>` : ''}`;
+}
+
+function bindWidgetsExpandButton() {
+  document.getElementById('btn-widgets-expand')?.addEventListener('click', () => {
+    state.widgetsExpanded = !state.widgetsExpanded;
+    try { localStorage.setItem('hc-widgets-expanded', state.widgetsExpanded ? '1' : '0'); } catch {}
+    render();
+    requestAnimationFrame(() => document.getElementById('btn-widgets-expand')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  });
+}
+
 function patchDesktopTelemetryLive() {
   updateTopbarLive();
   const h = state.system || {};
@@ -763,10 +806,8 @@ function patchDesktopTelemetryLive() {
     const disks = h.disks || [];
     const rootDisk = disks[0] || null;
     const running = state.containers.filter((c) => c.state === 'running');
-    const hiddenSet = new Set(state.prefs.hidden_widgets || []);
-    // Üyeler yalnız kendi özel widget'larını görür; sistem kartları yöneticiye özel.
-    const visibleWidgets = orderedWidgetIds().filter((id) => (state.isAdmin || id.startsWith('cw:')) && !hiddenSet.has(id));
-    wg.innerHTML = visibleWidgets.map((id) => renderWidgetCard(id, h, disks, rootDisk, running)).join('');
+    wg.innerHTML = renderDesktopWidgetGridInner(h, disks, rootDisk, running);
+    bindWidgetsExpandButton();
     wg.querySelectorAll('[data-open-win]').forEach((el) => el.addEventListener('click', (e) => {
       if (state.desktopEdit) { e.preventDefault(); e.stopPropagation(); return; }
       openWin(el.dataset.openWin);
@@ -808,7 +849,7 @@ function startPolling() {
     const act = document.activeElement;
     if (act && ['INPUT', 'TEXTAREA', 'SELECT'].includes(act.tagName)) return;
     if (document.body.classList.contains('win-dragging')) return;
-    if (state.desktopEdit || ['files', 'settings', 'store', 'terminal', 'vnc', 'security'].some((id) => isWinVisible(id))) {
+    if (state.desktopEdit || ['files', 'settings', 'store', 'terminal', 'vnc', 'security', 'updatecenter'].some((id) => isWinVisible(id))) {
       // Only refresh top telemetry lightly without disrupting interactive windows or drag-drop
       const sysRes = await api('/api/system').catch(() => null);
       if (sysRes) { state.system = sysRes.host; state.engine = sysRes.engine; updateTopbarLive(); }
@@ -891,30 +932,6 @@ function updateTopbarLive() {
   if (state.jobsOpen || allJobs().some((j) => j.status === 'running')) {
     updateJobsUI();
   }
-}
-
-function renderAccountMenu() {
-  const name = state.displayName || state.username || 'Hesabım';
-  const roleLabel = state.isAdmin ? 'Yönetici' : 'Aile üyesi';
-  return `<div class="account-pop" id="account-pop" role="menu" aria-label="Hesap menüsü">
-    <div class="account-pop-head">
-      ${avatarHTML(name, state.avatar, 46)}
-      <div class="account-pop-id">
-        <strong>${esc(name)}</strong>
-        <span>@${esc(state.username)} · ${roleLabel}</span>
-      </div>
-    </div>
-    <div class="account-menu-list">
-      <button type="button" class="account-menu-item" role="menuitem" data-account-act="profile">${icon('user', 16)} Hesabım</button>
-      <button type="button" class="account-menu-item" role="menuitem" data-account-act="settings">${icon('settings', 16)} Ayarlar</button>
-      <button type="button" class="account-menu-item" role="menuitem" data-account-act="cc">${icon('sliders', 16)} Hızlı Kontrol Merkezi</button>
-      ${state.isAdmin ? `<button type="button" class="account-menu-item" role="menuitem" data-account-act="updates">${icon('download', 16)} Güncelleme Merkezi${updateCenterCount() ? `<span class="account-menu-badge">${updateCenterCount()}</span>` : ''}</button>` : ''}
-      ${state.isAdmin ? `<button type="button" class="account-menu-item" role="menuitem" data-account-act="dockedit">${icon('columns', 16)} Dock’u Düzenle</button>` : ''}
-      <div class="account-menu-sep" role="separator"></div>
-      ${state.deviceProfile === 'mobile' ? '' : `<button type="button" class="account-menu-item" role="menuitem" data-account-act="lock">${icon('lock', 16)} Kilitle</button>`}
-      <button type="button" class="account-menu-item is-danger" role="menuitem" data-account-act="logout">${icon('logout', 16)} Çıkış</button>
-    </div>
-  </div>`;
 }
 
 function openProfileModal() {
@@ -1080,7 +1097,6 @@ function openProfileModal() {
       state.username = res.username || username;
       state.displayName = res.display_name || '';
       state.avatar = res.avatar || '';
-      state.accountOpen = false;
       closeModal();
       toast('Profil güncellendi');
       try { await loadCoreData(); } catch {}
@@ -1333,14 +1349,14 @@ function renderExternalTile(e) {
   const key = `npm:${e.domain}`;
   const ov = (state.prefs.app_overrides || {})[key] || {};
   const base = npmExternalMeta(e);
-  const tone = ov.tone || base.tone;
+  const tone = APP_OVERRIDE_TONES.has(ov.tone) ? ov.tone : base.tone;
   const ic = ov.icon || base.icon;
   const label = ov.name || e.name || e.domain;
-  const href = ov.url || `https://${e.domain}`;
+  const href = safeHttpURL(ov.url) || `https://${e.domain}`;
   return `
     <div class="app-tile ${editing ? 'is-editing' : ''}" data-app-key="${esc(key)}" data-npm-domain="${esc(e.domain)}" data-ov-label="${esc(e.name || e.domain)}" data-ov-ic="${esc(base.icon)}" data-ov-tone="${esc(base.tone)}" draggable="${editing ? 'true' : 'false'}">
       <a href="${esc(href)}" target="_blank" rel="noopener noreferrer" draggable="false" style="text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:8px">
-        <div class="tile-squircle ${tone}">${icon(ic, 30)}</div>
+        <div class="tile-squircle ${esc(tone)}">${icon(ic, 30)}</div>
         <span class="tile-label" title="${esc(label)}">${esc(label)}</span>
       </a>
       ${favoriteToggleHTML(key, label)}
@@ -1566,22 +1582,8 @@ function renderDesktop() {
   const stopped = state.containers.filter((c) => c.state !== 'running');
   let f = state.desktopFilter;
 
-  const hiddenSet = new Set(state.prefs.hidden_widgets || []);
-  const allVisibleWidgets = orderedWidgetIds().filter((id) => (admin || id.startsWith('cw:')) && !hiddenSet.has(id));
-  const totalCustomWidgets = allVisibleWidgets.filter((id) => id.startsWith('cw:')).length;
-  const maxCollapsedCustom = 4;
-  let customSeen = 0;
-  const visibleWidgets = [];
-  for (const id of allVisibleWidgets) {
-    if (id.startsWith('cw:')) {
-      if (!state.widgetsExpanded && customSeen >= maxCollapsedCustom) continue;
-      customSeen++;
-    }
-    visibleWidgets.push(id);
-  }
-  const collapsedExtra = (!state.widgetsExpanded && totalCustomWidgets > maxCollapsedCustom) ? totalCustomWidgets - maxCollapsedCustom : 0;
-  const canCollapseCustom = state.widgetsExpanded && totalCustomWidgets > maxCollapsedCustom;
-  const hiddenCount = hiddenSet.size;
+  const widgetView = desktopWidgetView(admin);
+  const { visibleWidgets, hiddenCount } = widgetView;
 
   const allAppItems = allDesktopAppItems();
   const hiddenKeys = new Set(normalizeIdList(state.prefs.hidden_apps));
@@ -1673,15 +1675,7 @@ function renderDesktop() {
     ${state.desktopEdit && state.dockEditOpen ? renderDockEditor() : ''}
 
     ${state.prefs.show_widgets && visibleWidgets.length > 0 ? `<section class="widget-grid" id="desktop-widget-grid" aria-label="Sistem göstergeleri">
-      ${visibleWidgets.map((id) => renderWidgetCard(id, h, disks, rootDisk, running)).join('')}
-      ${(collapsedExtra > 0 || canCollapseCustom) ? `<div class="widget-more-wrap">
-        <span class="widget-more-rule" aria-hidden="true"></span>
-        <button type="button" class="widget-more-btn${state.widgetsExpanded ? ' is-expanded' : ''}" id="btn-widgets-expand" aria-expanded="${state.widgetsExpanded ? 'true' : 'false'}" aria-controls="desktop-widget-grid" title="${state.widgetsExpanded ? 'Widget’ları daralt' : 'Gizli widget’ları göster'}">
-          <span class="widget-more-title">${state.widgetsExpanded ? 'Widget’ları daralt' : `${collapsedExtra} gizli widget daha göster`}</span>
-          <span class="widget-more-chev" aria-hidden="true">${icon('chevronDown', 15)}</span>
-        </button>
-        <span class="widget-more-rule" aria-hidden="true"></span>
-      </div>` : ''}
+      ${renderDesktopWidgetGridInner(h, disks, rootDisk, running, widgetView)}
     </section>` : ((state.desktopEdit || !state.prefs.show_widgets || hiddenCount > 0) ? `
       <div class="widget-restore-bar">
         <span>${!state.prefs.show_widgets ? 'Tüm widget şeridi gizli.' : 'Tüm widget’lar gizli.'}</span>
@@ -1791,13 +1785,13 @@ function osTile(winId, ic, tone, label) {
   const editing = state.desktopEdit;
   const ov = (state.prefs.app_overrides || {})[`os:${winId}`] || {};
   const useIc = ov.icon || ic;
-  const useTone = ov.tone || tone;
+  const useTone = APP_OVERRIDE_TONES.has(ov.tone) ? ov.tone : tone;
   const useLabel = ov.name || label;
   const key = `os:${winId}`;
   return `
     <div class="app-tile ${editing ? 'is-editing' : ''}" data-app-key="${esc(key)}" data-ov-label="${esc(label)}" data-ov-ic="${esc(ic)}" data-ov-tone="${esc(tone)}" draggable="${editing ? 'true' : 'false'}">
       <button type="button" class="tile-main" data-open-win="${winId}">
-        <div class="tile-squircle ${useTone}">${icon(useIc, 30)}</div>
+        <div class="tile-squircle ${esc(useTone)}">${icon(useIc, 30)}</div>
         <span class="tile-label" title="${esc(useLabel)}">${esc(useLabel)}</span>
       </button>
       ${favoriteToggleHTML(key, useLabel)}
@@ -1809,9 +1803,11 @@ function renderContainerTile(c) {
   const ov = (state.prefs.app_overrides || {})[`docker:${c.name}`] || {};
   const baseMeta = guessContainerMeta(c.name, c.image);
   const customIcon = !!(ov.icon && ov.icon !== baseMeta.icon);
-  const meta = { ...baseMeta, icon: customIcon ? ov.icon : baseMeta.icon, tone: ov.tone || baseMeta.tone };
+  const meta = { ...baseMeta, icon: customIcon ? ov.icon : baseMeta.icon, tone: APP_OVERRIDE_TONES.has(ov.tone) ? ov.tone : baseMeta.tone };
   const label = ov.name || c.name;
-  const href = ov.url || c.proxy_url || appURL(c.web_port, c);
+  const safeOvUrl = safeHttpURL(ov.url);
+  const safeProxyUrl = safeHttpURL(c.proxy_url);
+  const href = safeOvUrl || safeProxyUrl || appURL(c.web_port, c);
   const hasIssue = c.health === 'unhealthy';
   const logoURL = (!customIcon && baseMeta.logo) ? `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/${baseMeta.logo}.svg` : '';
   const logoLoaded = !!(logoURL && loadedIconURLs.has(logoURL));
@@ -1821,7 +1817,7 @@ function renderContainerTile(c) {
   return `
     <div class="app-tile ${editing ? 'is-editing' : ''}" data-app-key="docker:${esc(c.name)}"${admin ? ` data-ctx-cid="${esc(c.id)}" data-ctx-cname="${esc(c.name)}" data-ctx-port="${c.web_port}"` : ''} draggable="${editing ? 'true' : 'false'}">
       <a href="${esc(href)}" target="_blank" rel="noopener noreferrer" draggable="false" style="text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:8px">
-        <div class="tile-squircle ${meta.tone}${hasIssue ? ' has-issue' : ''}">
+        <div class="tile-squircle ${esc(meta.tone)}${hasIssue ? ' has-issue' : ''}">
           <span class="tile-fallback-ic${logoLoaded ? ' is-hidden no-fade' : ''}">${icon(meta.icon, 30)}</span>
           ${logoURL && !logoFailed
             ? `<img class="tile-logo ${logoLoaded ? 'is-loaded no-fade' : 'is-loading'}" data-fallback-img="1" src="${esc(logoURL)}" alt="" draggable="false" />`
@@ -1830,7 +1826,7 @@ function renderContainerTile(c) {
           ${hasIssue ? `<span class="tile-dot err" title="${esc(c.status || 'Sağlık sorunu')}" aria-label="Sağlık sorunu"></span>` : ''}
         </div>
         <span class="tile-label" title="${esc(label)}">${esc(label)}</span>
-        ${ov.url || c.proxy_url || !c.web_port ? '' : `<span class="tile-port">:${c.web_port}</span>`}
+        ${safeOvUrl || safeProxyUrl || !c.web_port ? '' : `<span class="tile-port">:${c.web_port}</span>`}
       </a>
       ${favoriteToggleHTML(`docker:${c.name}`, label)}
       ${admin ? `<div class="tile-actions">
@@ -1986,13 +1982,11 @@ function openAppEditModal(key, defaults = {}) {
   const existing = all[key] || {};
   const isOs = key.startsWith('os:');
   const name = existing.name || defaults.name || key;
-  const url = existing.url || defaults.url || '';
   const ic = existing.icon || '';
-  const tone = existing.tone || '';
+  const tone = APP_OVERRIDE_TONES.has(existing.tone) ? existing.tone : '';
   const icons = [['globe', 'Web / Router'], ['home', 'Akıllı Ev'], ['shield', 'Güvenlik / DNS'], ['cloud', 'Bulut / NAS'], ['play', 'Medya'], ['terminal', 'Sunucu'], ['folder', 'Dosyalar'], ['monitor', 'Masaüstü'], ['box', 'Konteyner'], ['activity', 'Sistem'], ['settings', 'Ayarlar'], ['link', 'Bağlantı']];
   const tones = [['sky', 'Sky'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber'], ['rose', 'Rose']];
   const extraIcon = ic && !icons.some(([v]) => v === ic) ? `<option value="${esc(ic)}" selected>${esc(ic)} (özel)</option>` : '';
-  const extraTone = tone && !tones.some(([v]) => v === tone) ? `<option value="${esc(tone)}" selected>${esc(tone)} (özel)</option>` : '';
   showModal(
     `${icon('edit', 17)} Uygulamayı Düzenle`,
     `
@@ -2000,7 +1994,7 @@ function openAppEditModal(key, defaults = {}) {
       ${isOs ? '' : `<div class="field"><label for="app-ov-url">URL (boş = otomatik port adresi)</label><input class="input mono" id="app-ov-url" placeholder="${esc(defaults.url || 'https://...')}" value="${esc(existing.url || '')}" /></div>`}
       <div class="form-grid-2">
         <div class="field"><label for="app-ov-icon">Simge</label><select class="select" id="app-ov-icon"><option value="" ${!ic ? 'selected' : ''}>Varsayılan (otomatik)</option>${icons.map(([v, l]) => `<option value="${v}" ${ic === v ? 'selected' : ''}>${l}</option>`).join('')}${extraIcon}</select></div>
-        <div class="field"><label for="app-ov-tone">Renk Tonu</label><select class="select" id="app-ov-tone"><option value="" ${!tone ? 'selected' : ''}>Varsayılan</option>${tones.map(([v, l]) => `<option value="${v}" ${tone === v ? 'selected' : ''}>${l}</option>`).join('')}${extraTone}</select></div>
+        <div class="field"><label for="app-ov-tone">Renk Tonu</label><select class="select" id="app-ov-tone"><option value="" ${!tone ? 'selected' : ''}>Varsayılan</option>${tones.map(([v, l]) => `<option value="${v}" ${tone === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       </div>
       <div class="cell-sub">Bu ayar yalnız ana ekrandaki görünümü değiştirir; uygulamanın kendisine dokunmaz.</div>
     `,
@@ -2014,10 +2008,14 @@ function openAppEditModal(key, defaults = {}) {
     const nextUrl = isOs ? '' : (document.getElementById('app-ov-url')?.value || '').trim();
     const nextIcon = document.getElementById('app-ov-icon')?.value || '';
     const nextTone = document.getElementById('app-ov-tone')?.value || '';
+    if (!isOs && nextUrl && !safeHttpURL(nextUrl)) {
+      toast('URL http:// veya https:// ile başlamalı', 'err');
+      return;
+    }
     if (nextName) ov.name = nextName;
     if (!isOs && nextUrl) ov.url = nextUrl;
     if (nextIcon) ov.icon = nextIcon;
-    if (nextTone) ov.tone = nextTone;
+    if (nextTone && APP_OVERRIDE_TONES.has(nextTone)) ov.tone = nextTone;
     if (Object.keys(ov).length) next[key] = ov; else delete next[key];
     closeModal();
     persistPrefs({ app_overrides: next });
@@ -2517,8 +2515,8 @@ function detectSnapZone(clientX, clientY) {
 
 function preserveLiveSessionIfHidden(winId) {
   if (!winId) return;
-  if (winId === 'terminal' && runtime.termWS) state.minimized.terminal = true;
-  if (winId === 'vnc' && runtime.novncRFB) state.minimized.vnc = true;
+  if (winId === 'terminal' && (runtime.termWS || runtime.xterm)) state.minimized.terminal = true;
+  if (winId === 'vnc' && (runtime.novncRFB || runtime.novncHostEl)) state.minimized.vnc = true;
 }
 
 function minimizeSpecificWin(winId) {
@@ -2572,25 +2570,6 @@ function closeSpecificWin(winId) {
   }
   render();
   if (isWinVisible('terminal')) setTimeout(fitXterm, 180);
-}
-
-function closeWin() {
-  releaseBackGuard();
-  if (state.win) {
-    delete state.minimized[state.win];
-    if (state.win === 'terminal') { disposeXterm(); disconnectTerminalWS(); }
-    if (state.win === 'vnc') { disconnectRFB(); }
-  }
-  if (state.splitWin) {
-    delete state.minimized[state.splitWin];
-    if (state.splitWin === 'terminal') { disposeXterm(); disconnectTerminalWS(); }
-    if (state.splitWin === 'vnc') { disconnectRFB(); }
-  }
-  state.win = null;
-  state.splitWin = null;
-  state.winSnap = null;
-  state.winPos = null;
-  render();
 }
 
 function exitSplitView(focusWinId = state.win, maximize = false) {
@@ -2682,7 +2661,7 @@ async function openWin(id, max) {
   if (id === 'store') return loadStore();
   if (id === 'updatecenter') {
     state.winMax = true;
-    if (!state.updateCenter || !state.updateCenterLoading) loadUpdateCenter();
+    if (!state.updateCenter && !state.updateCenterLoading) loadUpdateCenter();
   }
   if (id === 'docker') await loadResources();
   render();
@@ -2896,7 +2875,7 @@ function bindSplitResizer() {
 }
 
 function bindShellEvents() {
-  const closePops = () => { state.ccOpen = false; state.appMenuOpen = false; state.accountOpen = false; state.notifOpen = false; state.jobsOpen = false; state.clockOpen = false; };
+  const closePops = () => { state.ccOpen = false; state.appMenuOpen = false; state.notifOpen = false; state.jobsOpen = false; state.clockOpen = false; };
   document.getElementById('btn-app-menu')?.addEventListener('click', (e) => { e.stopPropagation(); const n = !state.appMenuOpen; closePops(); state.appMenuOpen = n; render(); });
   document.getElementById('btn-account')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2938,7 +2917,6 @@ function bindShellEvents() {
   });
   bindJobsPopEvents();
   document.getElementById('btn-notif')?.addEventListener('click', (e) => { e.stopPropagation(); const n = !state.notifOpen; closePops(); state.notifOpen = n; render(); });
-  document.getElementById('btn-cc')?.addEventListener('click', (e) => { e.stopPropagation(); const n = !state.ccOpen; closePops(); state.ccOpen = n; render(); });
   document.querySelectorAll('[data-cc-act]').forEach((btn) => btn.addEventListener('click', async (e) => {
     e.stopPropagation();
     const act = btn.dataset.ccAct;
@@ -2950,11 +2928,10 @@ function bindShellEvents() {
       render();
       openWidgetModal();
     } else if (act === 'edit') {
-      closeWin();
       toggleDesktopEdit(true);
     } else if (act === 'dockedit') {
       if (!state.isAdmin) return;
-      closeWin();
+      if (state.win) minimizeWin();
       state.desktopEdit = true;
       state.dockEditOpen = true;
       render();
@@ -3115,7 +3092,7 @@ function bindShellEvents() {
   });
   document.getElementById('win-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id !== 'win-backdrop' || suppressBackdropClick || isSplitMode()) return;
-    closeWin();
+    minimizeWin();
   });
   const dockWrap = document.getElementById('dock-wrap');
   const dockHotzone = document.getElementById('dock-hotzone');
@@ -3161,7 +3138,7 @@ function bindShellEvents() {
       b.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const isOpenOrMin = isWinVisible(d) || !!state.minimized[d] || (d === 'terminal' && !!runtime.termWS) || (d === 'vnc' && !!runtime.novncRFB);
+        const isOpenOrMin = isWinVisible(d) || !!state.minimized[d] || (d === 'terminal' && !!(runtime.termWS || runtime.xterm)) || (d === 'vnc' && !!(runtime.novncRFB || runtime.novncHostEl));
         openCtxMenu(e.clientX, e.clientY, [
           { label: 'Aç', icon: 'play', onClick: () => { closePops(); openWin(d, false); } },
           { label: 'Tam Ekran Aç', icon: 'maximize', onClick: () => { closePops(); openWin(d, true); } },
@@ -3176,7 +3153,7 @@ function bindShellEvents() {
   document.querySelectorAll('[data-open-win]').forEach((b) => b.addEventListener('click', () => { closePops(); openWin(b.dataset.openWin); }));
   document.querySelectorAll('[data-open-dock-edit]').forEach((b) => b.addEventListener('click', () => {
     closePops();
-    closeWin();
+    if (state.win) minimizeWin();
     state.desktopEdit = true;
     state.dockEditOpen = true;
     render();
@@ -3188,8 +3165,6 @@ function bindShellEvents() {
     render();
     toast('Yenilendi');
   });
-  document.getElementById('btn-lock')?.addEventListener('click', () => lockScreen());
-  document.getElementById('btn-logout')?.addEventListener('click', () => logoutCurrentSession());
 }
 
 async function logoutCurrentSession() {
@@ -3498,12 +3473,7 @@ function bindDesktopEvents() {
       dropDockItem(source, { id, section });
     });
   });
-  document.getElementById('btn-widgets-expand')?.addEventListener('click', () => {
-    state.widgetsExpanded = !state.widgetsExpanded;
-    try { localStorage.setItem('hc-widgets-expanded', state.widgetsExpanded ? '1' : '0'); } catch {}
-    render();
-    requestAnimationFrame(() => document.getElementById('btn-widgets-expand')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
-  });
+  bindWidgetsExpandButton();
   document.getElementById('btn-edit-reset')?.addEventListener('click', () => {
     persistPrefs({ widget_order: [], hidden_widgets: [], app_order: [], show_widgets: true });
     toast('Masaüstü düzeni sıfırlandı');
@@ -3655,7 +3625,7 @@ function bindDesktopEvents() {
         hideAppCtxItem(tile.dataset.appKey, label),
         { label: 'Aç', icon: 'external', href: `https://${domain}` },
         { label: 'Uygulamayı Düzenle', icon: 'edit', onClick: () => openAppEditModal(tile.dataset.appKey, { name: label, url: `https://${domain}`, icon: tile.dataset.ovIc, tone: tile.dataset.ovTone }) },
-        { label: 'URL Kopyala', icon: 'copy', onClick: () => { navigator.clipboard?.writeText(`https://${domain}`); toast('URL kopyalandı'); } },
+        { label: 'URL Kopyala', icon: 'copy', onClick: () => copyText(`https://${domain}`, 'URL kopyalandı') },
         { label: state.desktopEdit ? 'Düzenleme Modunu Bitir' : 'Konumları Düzenle', icon: 'sliders', onClick: () => toggleDesktopEdit() },
       ]);
     });
@@ -3673,7 +3643,7 @@ function bindDesktopEvents() {
         hideAppCtxItem(key, label),
         { label: 'Yeni Sekmede Aç', icon: 'external', href: bm.url },
         { label: 'Düzenle', icon: 'edit', onClick: () => openBookmarkModal(bm) },
-        { label: 'URL Kopyala', icon: 'copy', onClick: () => { navigator.clipboard?.writeText(bm.url); toast('URL kopyalandı'); } },
+        { label: 'URL Kopyala', icon: 'copy', onClick: () => copyText(bm.url, 'URL kopyalandı') },
         { label: state.desktopEdit ? 'Düzenleme Modunu Bitir' : 'Konumları Düzenle', icon: 'sliders', onClick: () => toggleDesktopEdit() },
         { sep: true },
         { label: 'Sil', icon: 'trash', danger: true, onClick: async () => {
@@ -3761,4 +3731,4 @@ function bindDesktopEvents() {
   });
 }
 
-export { $toastRoot, $wpLayer, bindDesktopEvents, bindShellEvents, closeSpecificWin, deleteCustomWidget, dockItem, loadVisibleWidgetData, normalizeIdList, normalizeWidgetIdList, openBookmarkModal, openCommandPalette, openCtxMenu, openDesktopCtxMenu, openTextCtxMenu, openWidgetModal, openWin, removeCtxMenu, renderAccountMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling, toggleDesktopEdit };
+export { $toastRoot, $wpLayer, bindDesktopEvents, bindShellEvents, closeSpecificWin, deleteCustomWidget, dockItem, loadVisibleWidgetData, normalizeIdList, normalizeWidgetIdList, openBookmarkModal, openCommandPalette, openCtxMenu, openDesktopCtxMenu, openTextCtxMenu, openWidgetModal, openWin, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling, toggleDesktopEdit };

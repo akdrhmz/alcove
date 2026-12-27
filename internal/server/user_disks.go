@@ -255,27 +255,39 @@ func ensureUserFolder(root, rel string) (string, error) {
 		return "", errors.New("dosya kökü çözülemedi")
 	}
 	cur := rootAbs
+	var created []string
+	cleanup := func() {
+		for i := len(created) - 1; i >= 0; i-- {
+			_ = os.Remove(created[i])
+		}
+	}
 	for _, part := range strings.Split(rel, "/") {
 		cur = filepath.Join(cur, part)
 		info, lerr := os.Lstat(cur)
 		if os.IsNotExist(lerr) {
 			if merr := os.Mkdir(cur, 0o755); merr != nil {
+				cleanup()
 				return "", errors.New("klasör oluşturulamadı")
 			}
+			created = append(created, cur)
 			continue
 		}
 		if lerr != nil {
+			cleanup()
 			return "", errors.New("klasör okunamadı")
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			cleanup()
 			return "", errors.New("klasör yolu başka bir dosyayla çakışıyor")
 		}
 	}
 	entries, err := os.ReadDir(cur)
 	if err != nil {
+		cleanup()
 		return "", errors.New("klasör okunamadı")
 	}
 	if len(entries) > 0 {
+		cleanup()
 		return "", errors.New("hedef klasör boş değil")
 	}
 	return cur, nil
@@ -393,8 +405,8 @@ func (s *Server) handleUserDiskMount(w http.ResponseWriter, r *http.Request, _ s
 		if strings.Contains(msg, "a password is required") || strings.Contains(msg, "a terminal is required") {
 			msg = "sudo izni yok (alcove-disk kuralı kurulu değil ya da kullanıcı farklı)"
 		}
-		if len(msg) > 300 {
-			msg = msg[:300]
+		if runes := []rune(msg); len(runes) > 300 {
+			msg = string(runes[:300])
 		}
 		writeErr(w, http.StatusBadGateway, "bölüm bağlanamadı: "+msg)
 		return

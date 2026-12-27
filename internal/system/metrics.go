@@ -104,18 +104,7 @@ func (c *Collector) Snapshot() Snapshot {
 	c.mu.Lock()
 	total, idle := readCPUStat()
 	if total > c.prevTotal {
-		dt := float64(total - c.prevTotal)
-		di := float64(idle - c.prevIdle)
-		if dt > 0 {
-			pct := (dt - di) * 100.0 / dt
-			if pct < 0 {
-				pct = 0
-			}
-			if pct > 100 {
-				pct = 100
-			}
-			c.lastCPUPct = pct
-		}
+		c.lastCPUPct = calcCPUPct(c.prevTotal, c.prevIdle, total, idle)
 		c.prevTotal, c.prevIdle = total, idle
 	}
 	cpuPct := c.lastCPUPct
@@ -224,6 +213,25 @@ func readLoadAvg() (float64, float64, float64) {
 	l5, _ := strconv.ParseFloat(fields[1], 64)
 	l15, _ := strconv.ParseFloat(fields[2], 64)
 	return l1, l5, l15
+}
+
+func calcCPUPct(prevTotal, prevIdle, total, idle uint64) float64 {
+	if total <= prevTotal {
+		return 0
+	}
+	dt := float64(total - prevTotal)
+	var di float64
+	if idle >= prevIdle {
+		di = float64(idle - prevIdle)
+	}
+	pct := (dt - di) * 100.0 / dt
+	if pct < 0 {
+		return 0
+	}
+	if pct > 100 {
+		return 100
+	}
+	return pct
 }
 
 func readCPUStat() (total, idle uint64) {
@@ -375,6 +383,14 @@ func readDevices() []string {
 	return out
 }
 
+func parseProcMountsLine(line string) (dev, mount, fstype string, ok bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 3 {
+		return "", "", "", false
+	}
+	return unescapeMountField(fields[0]), unescapeMountField(fields[1]), fields[2], true
+}
+
 func readDisks() []DiskMetric {
 	f, err := os.Open("/proc/mounts")
 	if err != nil {
@@ -385,11 +401,10 @@ func readDisks() []DiskMetric {
 	var out []DiskMetric
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 3 {
+		dev, mount, fstype, ok := parseProcMountsLine(sc.Text())
+		if !ok {
 			continue
 		}
-		dev, mount, fstype := fields[0], fields[1], fields[2]
 		if !strings.HasPrefix(dev, "/dev/") {
 			continue
 		}

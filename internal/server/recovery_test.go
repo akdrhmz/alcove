@@ -162,6 +162,7 @@ func TestBackupRoundTripAndAtomicRejection(t *testing.T) {
 
 func TestVNCWSRejectsArbitraryIDsAndNonRawDesktops(t *testing.T) {
 	s, _ := newTestServer(t)
+	s.cfg.DemoMode = false
 	d, err := s.store.UpsertDesktop(store.RemoteDesktop{Name: "HTTP Webtop", URL: "http://127.0.0.1:3015", Protocol: "webtop"})
 	if err != nil {
 		t.Fatal(err)

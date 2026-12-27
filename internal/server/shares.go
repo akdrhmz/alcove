@@ -33,12 +33,12 @@ func (s *Server) shareOwnerDeny(sh store.FileShare) func(rel string) bool {
 		return nil
 	}
 	access, ok := s.store.UserAccessFor(sh.Owner)
-	if !ok {
+	if !ok || access.Disabled {
 		return func(string) bool { return true }
 	}
 	folders := access.Folders
 	return func(rel string) bool {
-		return !s.memberPathPolicyAllows(folders, rel)
+		return !s.memberPathPolicyAllows(folders, rel) || !s.memberRealPathAllowed(folders, rel)
 	}
 }
 
@@ -443,6 +443,10 @@ func (s *Server) serveConsumedDirZip(w http.ResponseWriter, tok string) {
 		s.renderShareError(w, http.StatusNotFound, "Paylaşım kullanılamıyor", "Bu bağlantı süresi dolmuş veya indirme limitine ulaşmış.")
 		return
 	}
+	if sh.Source != "cloud" && !s.sharePathAllowed(sh, sh.Path) {
+		s.renderShareError(w, http.StatusNotFound, "Paylaşım bulunamadı", "Bu bağlantı geçersiz, iptal edilmiş veya süresi dolmuş olabilir.")
+		return
+	}
 	if err := s.files.ValidateZipPaths([]string{sh.Path}); err != nil {
 		s.renderShareError(w, http.StatusNotFound, "Klasör bulunamadı", "Paylaşılan klasör artık sunucuda mevcut değil.")
 		return
@@ -475,6 +479,10 @@ func (s *Server) handlePublicSharePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.shareSourceAvailable(sh) {
+		s.renderShareError(w, http.StatusNotFound, "Paylaşım bulunamadı", "Bu bağlantı geçersiz, iptal edilmiş veya süresi dolmuş olabilir.")
+		return
+	}
+	if sh.Source != "cloud" && !s.sharePathAllowed(sh, sh.Path) {
 		s.renderShareError(w, http.StatusNotFound, "Paylaşım bulunamadı", "Bu bağlantı geçersiz, iptal edilmiş veya süresi dolmuş olabilir.")
 		return
 	}
@@ -520,12 +528,31 @@ func (s *Server) handlePublicSharePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveConsumedShare(w http.ResponseWriter, r *http.Request, tok string) {
-	sh, ok := s.store.ConsumeShareDownload(tok)
+	sh, ok := s.store.GetShare(tok)
 	if !ok {
 		s.renderShareError(w, http.StatusNotFound, "Paylaşım kullanılamıyor", "Bu bağlantı süresi dolmuş veya indirme limitine ulaşmış.")
 		return
 	}
-	f, fi, err := s.files.OpenFile(sh.Path)
+	if sh.Source != "cloud" && !s.sharePathAllowed(sh, sh.Path) {
+		s.renderShareError(w, http.StatusNotFound, "Paylaşım bulunamadı", "Bu bağlantı geçersiz, iptal edilmiş veya süresi dolmuş olabilir.")
+		return
+	}
+	fullPath, _, err := s.files.Resolve(sh.Path)
+	if err != nil {
+		s.renderShareError(w, http.StatusNotFound, "Dosya bulunamadı", "Paylaşılan dosya artık sunucuda mevcut değil.")
+		return
+	}
+	linfo, err := os.Lstat(fullPath)
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		s.renderShareError(w, http.StatusNotFound, "Dosya bulunamadı", "Paylaşılan dosya artık sunucuda mevcut değil.")
+		return
+	}
+	consumed, ok := s.store.ConsumeShareDownload(tok)
+	if !ok {
+		s.renderShareError(w, http.StatusNotFound, "Paylaşım kullanılamıyor", "Bu bağlantı süresi dolmuş veya indirme limitine ulaşmış.")
+		return
+	}
+	f, fi, err := s.files.OpenFile(consumed.Path)
 	if err != nil {
 		s.renderShareError(w, http.StatusNotFound, "Dosya bulunamadı", "Paylaşılan dosya artık sunucuda mevcut değil.")
 		return
@@ -1112,7 +1139,7 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
         {{end}}
       </p>
       <div class="meta">
-        {{if .IsDir}}<div class="meta-row"><span class="meta-k">Dosya Sayısı</span><span class="meta-v">{{.TotalFiles}}</span></div>{{end}}
+        {{if and .IsDir (or (not .HasPassword) (gt .TotalFiles 0))}}<div class="meta-row"><span class="meta-k">Dosya Sayısı</span><span class="meta-v">{{.TotalFiles}}</span></div>{{end}}
         {{if .FileSize}}<div class="meta-row"><span class="meta-k">{{if .IsDir}}Toplam Boyut{{else}}Boyut{{end}}</span><span class="meta-v">{{.FileSize}}</span></div>{{end}}
         <div class="meta-row"><span class="meta-k">Geçerlilik</span><span class="meta-v">{{.ExpiryText}}</span></div>
         <div class="meta-row"><span class="meta-k">İndirme</span><span class="meta-v">{{.LimitText}}</span></div>

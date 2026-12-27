@@ -69,3 +69,44 @@ func TestSearchHonoursStartFolders(t *testing.T) {
 		t.Fatalf("directory hit failed: %+v", hits)
 	}
 }
+
+func TestSearchSkipPrunesDirsAndDoesNotConsumeMax(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Put many matching files in an alphabetically earlier excluded directory so
+	// a post-filter would have exhausted max=2 before reaching allowed files.
+	write("A-Gizli/doc-1.txt")
+	write("A-Gizli/doc-2.txt")
+	write("A-Gizli/doc-3.txt")
+	write("A-Gizli/sub/doc-4.txt")
+	write("Z-Acik/doc-ok-1.txt")
+	write("Z-Acik/doc-ok-2.txt")
+
+	m, err := NewManager(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visitedInsideExcluded := false
+	hits := m.SearchSkip([]string{"."}, "doc", 2, func(rel string) bool {
+		if strings.HasPrefix(rel, "A-Gizli/") {
+			visitedInsideExcluded = true
+		}
+		return rel == "A-Gizli" || strings.HasPrefix(rel, "A-Gizli/")
+	})
+	if visitedInsideExcluded {
+		t.Fatal("SearchSkip descended into excluded directory instead of returning filepath.SkipDir")
+	}
+	got := hitPaths(hits)
+	want := []string{"Z-Acik/doc-ok-1.txt", "Z-Acik/doc-ok-2.txt"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("SearchSkip hits = %v, want %v", got, want)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/akdrhmz/alcove/internal/docker"
+	"github.com/akdrhmz/alcove/internal/netguard"
 	"github.com/akdrhmz/alcove/internal/store"
 )
 
@@ -109,6 +110,15 @@ func (s *Server) saveGitLinks(links map[string]gitLink) error {
 	return os.Rename(tmp, gitStorePath(s.cfg.DataDir))
 }
 
+func hasDotOrEmptySegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func validateGitLink(in gitLink) (gitLink, error) {
 	in.Stack = strings.TrimSpace(in.Stack)
 	in.URL = strings.TrimSpace(in.URL)
@@ -121,13 +131,13 @@ func validateGitLink(in gitLink) (gitLink, error) {
 	if in.Branch == "" {
 		in.Branch = "main"
 	}
-	if !gitBranchRe.MatchString(in.Branch) || strings.Contains(in.Branch, "..") {
+	if !gitBranchRe.MatchString(in.Branch) || strings.Contains(in.Branch, "..") || hasDotOrEmptySegment(in.Branch) {
 		return in, errors.New("Git dalı geçersiz")
 	}
-	if in.Subdir != "" && (!gitSubdirRe.MatchString(in.Subdir) || strings.Contains(in.Subdir, "..")) {
+	if in.Subdir != "" && (!gitSubdirRe.MatchString(in.Subdir) || strings.Contains(in.Subdir, "..") || hasDotOrEmptySegment(in.Subdir)) {
 		return in, errors.New("Git alt dizini göreli ve güvenli olmalı")
 	}
-	if !gitFileRe.MatchString(in.File) || strings.Contains(in.File, "..") {
+	if !gitFileRe.MatchString(in.File) || strings.Contains(in.File, "..") || hasDotOrEmptySegment(in.File) {
 		return in, errors.New("Compose dosyası .yml veya .yaml olmalı")
 	}
 	u, err := url.Parse(in.URL)
@@ -136,7 +146,7 @@ func validateGitLink(in gitLink) (gitLink, error) {
 	}
 	path := strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/")
 	parts := strings.Split(path, "/")
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+	if len(parts) < 2 || hasDotOrEmptySegment(path) {
 		return in, errors.New("Git deposu adresi sahip/depo içermeli (ör. https://github.com/owner/repo)")
 	}
 	provider := strings.ToLower(strings.TrimSpace(in.Provider))
@@ -190,10 +200,29 @@ func (l gitLink) rawURL() string {
 	case "github":
 		return "https://raw.githubusercontent.com/" + l.repoPath() + "/" + l.Branch + "/" + l.fullFilePath()
 	case "gitlab":
-		return "https://gitlab.com/" + l.repoPath() + "/-/raw/" + l.Branch + "/" + l.fullFilePath()
+		return u.Scheme + "://" + u.Host + "/" + l.repoPath() + "/-/raw/" + l.Branch + "/" + l.fullFilePath()
 	default:
 		return u.Scheme + "://" + u.Host + "/" + l.repoPath() + "/raw/branch/" + l.Branch + "/" + l.fullFilePath()
 	}
+}
+
+var gitHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:     netguard.NonLinkLocalDialContext,
+		IdleConnTimeout: 30 * time.Second,
+	},
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("çok fazla Git yönlendirmesi")
+		}
+		if (req.URL.Scheme != "https" && req.URL.Scheme != "http") || req.URL.User != nil {
+			return errors.New("geçersiz Git yönlendirmesi")
+		}
+		if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("HTTPS bağlantısı HTTP yönlendirmesine düşürülemez")
+		}
+		return nil
+	},
 }
 
 func (s *Server) gitHTTPGet(ctx context.Context, rawURL, accept string) ([]byte, int, error) {
@@ -207,7 +236,7 @@ func (s *Server) gitHTTPGet(ctx context.Context, rawURL, accept string) ([]byte,
 		req.Header.Set("Accept", accept)
 	}
 	req.Header.Set("User-Agent", "Alcove-GitCompare/1")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := gitHTTPClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -233,7 +262,7 @@ func (s *Server) gitRemoteCommit(ctx context.Context, l gitLink) string {
 	case "github":
 		api = "https://api.github.com/repos/" + l.repoPath() + "/commits?path=" + url.QueryEscape(full) + "&sha=" + url.QueryEscape(l.Branch) + "&per_page=1"
 	case "gitlab":
-		api = "https://gitlab.com/api/v4/projects/" + url.PathEscape(l.repoPath()) + "/repository/commits?ref_name=" + url.QueryEscape(l.Branch) + "&path=" + url.QueryEscape(full) + "&per_page=1"
+		api = u.Scheme + "://" + u.Host + "/api/v4/projects/" + url.PathEscape(l.repoPath()) + "/repository/commits?ref_name=" + url.QueryEscape(l.Branch) + "&path=" + url.QueryEscape(full) + "&per_page=1"
 	default:
 		api = u.Scheme + "://" + u.Host + "/api/v1/repos/" + l.repoPath() + "/commits?sha=" + url.QueryEscape(l.Branch) + "&path=" + url.QueryEscape(full) + "&limit=1"
 	}
@@ -557,7 +586,7 @@ func rollbackTargetEntry(link gitLink) *gitHistoryEntry {
 	}
 	for i := len(link.History) - 1; i >= 0; i-- {
 		h := link.History[i]
-		if h.Action == "apply" && h.Hash == link.AppliedHash && h.Backup != "" && h.PrevHash != "" {
+		if h.Action == "apply" && h.Hash == link.AppliedHash && h.Backup != "" {
 			cp := h
 			return &cp
 		}

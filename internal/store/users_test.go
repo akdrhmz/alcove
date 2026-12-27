@@ -126,37 +126,37 @@ func TestNormalizeMemberFoldersCoverage(t *testing.T) {
 }
 
 func TestMemberFolderExclusions(t *testing.T) {
-	got, err := normalizeMemberFolders([]string{"Belgeler", "!Belgeler/İŞKUR", "!Belgeler/İŞKUR/alt", "!Belgeler/İŞKUR", "!Dışarı/X"})
+	got, err := normalizeMemberFolders([]string{"Belgeler", "!Belgeler/İzinler", "!Belgeler/İzinler/alt", "!Belgeler/İzinler", "!Dışarı/X"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Belgeler", "!Belgeler/İŞKUR"}
+	want := []string{"Belgeler", "!Belgeler/İzinler"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("normalized exclusions = %v, want %v", got, want)
 	}
 	if !MemberPathAllowed(got, "Belgeler") || !MemberPathAllowed(got, "Belgeler/Faturalar/a.pdf") {
 		t.Fatal("included path rejected")
 	}
-	for _, denied := range []string{"Belgeler/İŞKUR", "Belgeler/İŞKUR/alt/a.pdf", "Dışarı/X", "private/a"} {
+	for _, denied := range []string{"Belgeler/İzinler", "Belgeler/İzinler/alt/a.pdf", "Dışarı/X", "private/a"} {
 		if MemberPathAllowed(got, denied) {
 			t.Fatalf("excluded/outside path allowed: %q", denied)
 		}
 	}
-	if !IsMemberRoot(got, "Belgeler") || IsMemberRoot(got, "!Belgeler/İŞKUR") {
+	if !IsMemberRoot(got, "Belgeler") || IsMemberRoot(got, "!Belgeler/İzinler") {
 		t.Fatal("member root detection treated exclusion as a root")
 	}
 
-	rootRules, err := normalizeMemberFolders([]string{".", "!Belgeler/İŞKUR", "family"})
+	rootRules, err := normalizeMemberFolders([]string{".", "!Belgeler/İzinler", "family"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rootRules) != 2 || rootRules[0] != "." || rootRules[1] != "!Belgeler/İŞKUR" {
+	if len(rootRules) != 2 || rootRules[0] != "." || rootRules[1] != "!Belgeler/İzinler" {
 		t.Fatalf("root exclusion rules = %v", rootRules)
 	}
 	if !MemberPathAllowed(rootRules, "Belgeler/Faturalar") || !MemberPathAllowed(rootRules, "Dışarı/X") {
 		t.Fatal("root include with exclusion blocked unrelated path")
 	}
-	if MemberPathAllowed(rootRules, "Belgeler/İŞKUR/b.txt") {
+	if MemberPathAllowed(rootRules, "Belgeler/İzinler/b.txt") {
 		t.Fatal("root exclusion leaked")
 	}
 	if _, err := normalizeMemberFolders([]string{"!../x"}); err == nil {
@@ -168,7 +168,7 @@ func TestMemberFolderExclusions(t *testing.T) {
 		t.Fatalf("create with exclusions: %v", err)
 	}
 	access, ok := st.UserAccessFor("pelin")
-	if !ok || len(access.Folders) != len(want) || access.Folders[1] != "!Belgeler/İŞKUR" {
+	if !ok || len(access.Folders) != len(want) || access.Folders[1] != "!Belgeler/İzinler" {
 		t.Fatalf("stored exclusion rules = %+v ok=%v", access, ok)
 	}
 }

@@ -100,6 +100,11 @@ func (s *Server) verifyInstall(ctx context.Context, name, appID string, fallback
 	return verification("unverified", "Konteynerler çalışıyor; uygulama yanıtı için tanımlı kontrol yok.")
 }
 
+var installProbeTransport = &http.Transport{
+	Proxy:           nil, // Never route a loopback probe through environment proxies.
+	IdleConnTimeout: 30 * time.Second,
+}
+
 func (s *Server) probeInstall(ctx context.Context, port int, p installProbe) installVerification {
 	if port < 1 || port > 65535 {
 		return verification("unverified", "Geçersiz yerel web portu.")
@@ -112,10 +117,8 @@ func (s *Server) probeInstall(ctx context.Context, port int, p installProbe) ins
 		return verification("unverified", "Yerel doğrulama isteği hazırlanamadı.")
 	}
 	client := &http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{
-			Proxy: nil, // Never route a loopback probe through environment proxies.
-		},
+		Timeout:   3 * time.Second,
+		Transport: installProbeTransport,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 3 || next.URL.Hostname() != "127.0.0.1" || next.URL.Port() != strconv.Itoa(port) {
 				return errors.New("yerel olmayan yönlendirme")

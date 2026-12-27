@@ -295,8 +295,9 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request, sess s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), widgetTimeout)
 	defer cancel()
+	var data WidgetData
 	if cfg.URL == "" && cfg.Container != "" {
-		baseURL, err := s.widgetContainerURL(ctx, cfg)
+		urls, err := s.widgetContainerURLs(ctx, cfg)
 		if err != nil {
 			writeJSON(w, http.StatusOK, WidgetData{
 				ID: cfg.ID, Kind: cfg.Kind, OK: false, Tone: "err", StatusText: "Hata",
@@ -304,10 +305,21 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request, sess s
 			})
 			return
 		}
-		cfg.URL = baseURL
+		for _, u := range urls {
+			cfg.URL = u
+			data = fetchWidgetData(ctx, cfg)
+			if data.OK {
+				break
+			}
+		}
+	} else {
+		data = fetchWidgetData(ctx, cfg)
 	}
-	data := fetchWidgetData(ctx, cfg)
-	s.widgetCache.setTTL(cfg.ID, data, widgetCacheTTLFor(cfg.Kind))
+	ttl := widgetCacheTTLFor(cfg.Kind)
+	if !data.OK && ttl > widgetCacheTTL {
+		ttl = widgetCacheTTL
+	}
+	s.widgetCache.setTTL(cfg.ID, data, ttl)
 	writeJSON(w, http.StatusOK, data)
 }
 
@@ -1198,30 +1210,115 @@ var widgetContainerPorts = map[string]int{
 	"qbittorrent": 8080,
 }
 
-// widgetContainerURL resolves a configured Docker container to its internal
-// bridge-network address. This bypasses Authelia/reverse proxies entirely and
-// keeps widget credentials on the internal container network.
-func (s *Server) widgetContainerURL(ctx context.Context, w store.CustomWidget) (string, error) {
-	if s.docker == nil {
-		return "", errors.New("docker bağlantısı yok")
+func widgetEnvPort(env []string, key string) int {
+	prefix := key + "="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			if p, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(kv, prefix))); err == nil && p > 0 && p <= 65535 {
+				return p
+			}
+		}
 	}
-	port := widgetContainerPorts[w.Kind]
-	if port == 0 {
-		return "", errors.New("bu widget türü için konteyner adresi desteklenmiyor")
+	return 0
+}
+
+func hasPortInt(ports []int, target int) bool {
+	for _, p := range ports {
+		if p == target {
+			return true
+		}
+	}
+	return false
+}
+
+// widgetContainerURLs resolves a configured Docker container to candidate
+// internal addresses (supporting bridge networks, network_mode: host,
+// qBittorrent WEBUI_PORT / published ports, and AdGuard fallback port 80).
+func (s *Server) widgetContainerURLs(ctx context.Context, w store.CustomWidget) ([]string, error) {
+	if s.docker == nil {
+		return nil, errors.New("docker bağlantısı yok")
+	}
+	defaultPort := widgetContainerPorts[w.Kind]
+	if defaultPort == 0 {
+		return nil, errors.New("bu widget türü için konteyner adresi desteklenmiyor")
 	}
 	detail, err := s.docker.Inspect(ctx, w.Container)
 	if err != nil {
-		return "", fmt.Errorf("%s konteyneri bulunamadı", w.Container)
+		return nil, fmt.Errorf("%s konteyneri bulunamadı", w.Container)
 	}
 	if detail.State != "" && detail.State != "running" {
-		return "", fmt.Errorf("%s konteyneri çalışmıyor", w.Container)
+		return nil, fmt.Errorf("%s konteyneri çalışmıyor", w.Container)
 	}
+	host := ""
 	for _, n := range detail.Networks {
 		if ip := strings.TrimSpace(n.IPAddress); ip != "" {
-			return "http://" + net.JoinHostPort(ip, strconv.Itoa(port)), nil
+			host = ip
+			break
 		}
 	}
-	return "", fmt.Errorf("%s konteynerinin ağ IP adresi bulunamadı", w.Container)
+	isHostNet := strings.EqualFold(strings.TrimSpace(detail.NetworkMode), "host")
+	if host == "" && isHostNet {
+		host = "127.0.0.1"
+	}
+	if host == "" {
+		return nil, fmt.Errorf("%s konteynerinin ağ IP adresi bulunamadı", w.Container)
+	}
+
+	ports := []int{}
+	addPort := func(p int) {
+		if p <= 0 || p > 65535 || hasPortInt(ports, p) {
+			return
+		}
+		ports = append(ports, p)
+	}
+
+	switch w.Kind {
+	case "qbittorrent":
+		if p := widgetEnvPort(detail.Env, "WEBUI_PORT"); p > 0 {
+			addPort(p)
+		}
+		if cs, cerr := s.docker.Containers(ctx); cerr == nil {
+			for _, c := range cs {
+				if c.ID != detail.ID && !strings.EqualFold(strings.TrimPrefix(c.Name, "/"), strings.TrimPrefix(w.Container, "/")) {
+					continue
+				}
+				for _, pb := range c.Ports {
+					if pb.Type != "" && pb.Type != "tcp" {
+						continue
+					}
+					if isHostNet && pb.PublicPort > 0 {
+						addPort(pb.PublicPort)
+					} else if pb.PrivatePort == 8090 || pb.PrivatePort == 8080 {
+						addPort(pb.PrivatePort)
+					} else if pb.PublicPort == 8090 || pb.PublicPort == 8080 {
+						addPort(pb.PublicPort)
+					}
+				}
+				break
+			}
+		}
+		if hasPortInt(detail.ExposedPorts, 8090) {
+			addPort(8090)
+		}
+		if hasPortInt(detail.ExposedPorts, 8080) {
+			addPort(8080)
+		}
+		addPort(defaultPort)
+	case "adguard":
+		if hasPortInt(detail.ExposedPorts, 3000) || !hasPortInt(detail.ExposedPorts, 80) {
+			addPort(3000)
+		}
+		addPort(80)
+		addPort(3000)
+	default:
+		addPort(defaultPort)
+	}
+
+	out := make([]string, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, "http://"+net.JoinHostPort(host, strconv.Itoa(p)))
+	}
+	return out, nil
 }
 
 func widgetCacheTTLFor(kind string) time.Duration {

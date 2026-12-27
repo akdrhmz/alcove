@@ -1,6 +1,11 @@
 package system
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"testing"
+)
 
 func TestParseAptUpgradable(t *testing.T) {
 	out := "Listing...\n" +
@@ -128,5 +133,16 @@ func TestParseApkUpgradable(t *testing.T) {
 	}
 	if got[1].Name != "py3-flask" || got[1].NewVersion != "3.1.0-r1" || got[1].OldVersion != "3.0.3-r0" {
 		t.Fatalf("unexpected second: %+v", got[1])
+	}
+}
+
+func TestRunPkgCmdPreservesExitError(t *testing.T) {
+	_, err := runPkgCmd(context.Background(), false, "sh", "-c", "echo boom >&2; exit 1")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
+		t.Fatalf("expected wrapped *exec.ExitError with code 1, got %T (%v)", err, err)
 	}
 }

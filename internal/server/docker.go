@@ -259,13 +259,15 @@ func (s *Server) saveStack(w http.ResponseWriter, r *http.Request, name, content
 	}
 	var savedPath, out string
 	var err error
+	opCtx, opCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Minute)
+	defer opCancel()
 	switch {
 	case origin != nil:
-		savedPath, out, err = s.compose.Install(r.Context(), name, content, *origin)
+		savedPath, out, err = s.compose.Install(opCtx, name, content, *origin)
 	case createOnly:
-		savedPath, out, err = s.compose.CreateCompose(r.Context(), name, content, deploy)
+		savedPath, out, err = s.compose.CreateCompose(opCtx, name, content, deploy)
 	default:
-		savedPath, out, err = s.compose.SaveComposeForManage(r.Context(), name, content, deploy)
+		savedPath, out, err = s.compose.SaveComposeForManage(opCtx, name, content, deploy)
 	}
 	if jobID != "" {
 		s.jobs.Finish(jobID, out, err)
@@ -288,7 +290,9 @@ func (s *Server) saveStack(w http.ResponseWriter, r *http.Request, name, content
 		"output": out,
 	}
 	if deploy && origin != nil {
-		v := s.verifyInstall(r.Context(), name, origin.AppID, origin.WebPort)
+		vCtx, vCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 45*time.Second)
+		v := s.verifyInstall(vCtx, name, origin.AppID, origin.WebPort)
+		vCancel()
 		payload["verification"] = v
 	}
 	writeJSON(w, http.StatusOK, payload)
@@ -352,16 +356,18 @@ func (s *Server) handleStackAction(w http.ResponseWriter, r *http.Request, _ sto
 	name := r.PathValue("name")
 	action := r.PathValue("action")
 	jobID := s.jobs.Start(stackActionJobKind(action), name+": "+action, name)
+	opCtx, opCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Minute)
+	defer opCancel()
 	var out string
 	var err error
 	if action == "update" {
-		if template, latest, ok := s.catalogUpgradeFor(r.Context(), name); ok {
-			out, err = s.compose.UpgradeStackImages(r.Context(), name, template, latest)
+		if template, latest, ok := s.catalogUpgradeFor(opCtx, name); ok {
+			out, err = s.compose.UpgradeStackImages(opCtx, name, template, latest)
 		} else {
-			out, err = s.compose.UpdateStack(r.Context(), name, action)
+			out, err = s.compose.UpdateStack(opCtx, name, action)
 		}
 	} else {
-		out, err = s.compose.UpdateStack(r.Context(), name, action)
+		out, err = s.compose.UpdateStack(opCtx, name, action)
 	}
 	s.jobs.Finish(jobID, out, err)
 	if err != nil {
@@ -371,7 +377,9 @@ func (s *Server) handleStackAction(w http.ResponseWriter, r *http.Request, _ sto
 	s.invalidateImageUpdates()
 	payload := map[string]any{"ok": true, "output": out}
 	if action == "update" {
-		payload["verification"] = s.verifyUpdatedStack(r.Context(), name)
+		vCtx, vCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 45*time.Second)
+		payload["verification"] = s.verifyUpdatedStack(vCtx, name)
+		vCancel()
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -381,7 +389,7 @@ func (s *Server) handleStackAction(w http.ResponseWriter, r *http.Request, _ sto
 func (s *Server) verifyUpdatedStack(ctx context.Context, name string) installVerification {
 	stacks, err := s.compose.ListStacks(ctx)
 	if err != nil {
-		return verification("unknown", "Güncelleme sonrası sağlık durumu okunamadı: "+err.Error())
+		return verification("unverified", "Güncelleme sonrası sağlık durumu okunamadı: "+err.Error())
 	}
 	for _, st := range stacks {
 		if st.Name != name {
@@ -395,7 +403,7 @@ func (s *Server) verifyUpdatedStack(ctx context.Context, name string) installVer
 		defer cancel()
 		return s.verifyInstall(vctx, name, appID, st.WebPort)
 	}
-	return verification("unknown", "Güncelleme sonrası yığın bulunamadı; sağlık doğrulanamadı.")
+	return verification("unverified", "Güncelleme sonrası yığın bulunamadı; sağlık doğrulanamadı.")
 }
 
 func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request, _ store.Session) {

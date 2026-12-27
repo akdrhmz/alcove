@@ -85,6 +85,7 @@ type Manager struct {
 	bin       string
 	managed   bool
 	installMu sync.Mutex
+	confMu    sync.Mutex
 
 	oauthMu      sync.Mutex
 	oauthSession *oauthSession
@@ -412,12 +413,16 @@ func buildCreateArgs(req AddRemoteRequest) ([]string, error) {
 		if strings.ContainsRune(tok, 0) || !strings.HasPrefix(tok, "{") || !json.Valid([]byte(tok)) {
 			return nil, errors.New("token geçerli bir JSON nesnesi olmalı")
 		}
-		args = append(args, "token="+tok)
-		if typ == "drive" && (strings.TrimSpace(req.ClientID) != "" || strings.TrimSpace(req.ClientSecret) != "") {
+		var compacted bytes.Buffer
+		if err := json.Compact(&compacted, []byte(tok)); err != nil {
+			return nil, errors.New("token geçerli bir JSON nesnesi olmalı")
+		}
+		args = append(args, "token="+compacted.String())
+		if strings.TrimSpace(req.ClientID) != "" || strings.TrimSpace(req.ClientSecret) != "" {
 			cid := strings.TrimSpace(req.ClientID)
 			csec := strings.TrimSpace(req.ClientSecret)
 			if cid == "" || csec == "" {
-				return nil, errors.New("client ID ve Client Secret birlikte gerekli (Google)")
+				return nil, errors.New("client ID ve Client Secret birlikte gerekli")
 			}
 			args = append(args, "client_id="+cid, "client_secret="+csec)
 		}
@@ -575,6 +580,8 @@ func (m *Manager) AddRemote(ctx context.Context, req AddRemoteRequest) (Remote, 
 		}
 		createArgs = append(createArgs, "drive_id="+driveID, "drive_type="+driveType)
 	}
+	m.confMu.Lock()
+	defer m.confMu.Unlock()
 	if err := m.ensureConfigFile(); err != nil {
 		return Remote{}, err
 	}
@@ -720,7 +727,12 @@ func buildUpdateArgs(typ string, req AddRemoteRequest, vals map[string]string) (
 		if err != nil {
 			return nil, err
 		}
-		port, err := validatePort(req.Port, map[string]string{"sftp": "22", "smb": "445"}[typ])
+		defaultPort := map[string]string{"sftp": "22", "smb": "445"}[typ]
+		rawPort := strings.TrimSpace(req.Port)
+		if rawPort == "" {
+			rawPort = strings.TrimSpace(vals["port"])
+		}
+		port, err := validatePort(rawPort, defaultPort)
 		if err != nil {
 			return nil, err
 		}
@@ -758,6 +770,8 @@ func (m *Manager) UpdateRemote(ctx context.Context, name string, req AddRemoteRe
 	if bin == "" {
 		return Remote{}, errors.New("rclone kurulu değil")
 	}
+	m.confMu.Lock()
+	defer m.confMu.Unlock()
 	_, source, err := m.resolveRemote(ctx, name)
 	if err != nil {
 		return Remote{}, err
@@ -794,6 +808,8 @@ func (m *Manager) RenameRemote(ctx context.Context, name, newName string) (Remot
 	if bin == "" {
 		return Remote{}, errors.New("rclone kurulu değil")
 	}
+	m.confMu.Lock()
+	defer m.confMu.Unlock()
 	_, source, err := m.resolveRemote(ctx, name)
 	if err != nil {
 		return Remote{}, err
@@ -860,6 +876,10 @@ func (m *Manager) RenameRemote(ctx context.Context, name, newName string) (Remot
 		_ = tmp.Close()
 		return Remote{}, err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return Remote{}, err
+	}
 	if err := tmp.Close(); err != nil {
 		return Remote{}, err
 	}
@@ -876,6 +896,8 @@ func (m *Manager) DeleteRemote(ctx context.Context, name string) error {
 	if bin == "" {
 		return errors.New("rclone kurulu değil")
 	}
+	m.confMu.Lock()
+	defer m.confMu.Unlock()
 	_, source, err := m.resolveRemote(ctx, name)
 	if err != nil {
 		return err
@@ -1093,7 +1115,7 @@ func (m *Manager) UploadFile(ctx context.Context, remote, subDir, filename strin
 		return err
 	}
 	base := path.Base(strings.ReplaceAll(strings.TrimSpace(filename), "\\", "/"))
-	if base == "" || base == "." || base == ".." || strings.ContainsRune(base, 0) {
+	if base == "" || base == "." || base == ".." || base == "/" || strings.ContainsRune(base, 0) {
 		return errors.New("geçersiz dosya adı")
 	}
 	target := base

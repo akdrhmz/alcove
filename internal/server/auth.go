@@ -16,9 +16,12 @@ import (
 	"github.com/akdrhmz/alcove/internal/store"
 )
 
+const loginMaxBuckets = 4096
+
 type loginBucket struct {
-	fails   int
-	resetAt time.Time
+	fails    int
+	reserved int
+	resetAt  time.Time
 }
 
 type loginLimiter struct {
@@ -30,10 +33,7 @@ func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{buckets: make(map[string]loginBucket)}
 }
 
-func (l *loginLimiter) allow(ip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
+func (l *loginLimiter) pruneAndCapLocked(now time.Time, keepIP string) {
 	if len(l.buckets) > 1024 {
 		for k, b := range l.buckets {
 			if now.After(b.resetAt) {
@@ -41,22 +41,72 @@ func (l *loginLimiter) allow(ip string) bool {
 			}
 		}
 	}
+	if _, exists := l.buckets[keepIP]; exists {
+		return
+	}
+	for len(l.buckets) >= loginMaxBuckets {
+		oldestKey := ""
+		var oldestReset time.Time
+		for k, b := range l.buckets {
+			if oldestKey == "" || b.resetAt.Before(oldestReset) {
+				oldestKey = k
+				oldestReset = b.resetAt
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(l.buckets, oldestKey)
+	}
+}
+
+func (l *loginLimiter) allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	l.pruneAndCapLocked(now, ip)
 	b, ok := l.buckets[ip]
 	if !ok || now.After(b.resetAt) {
-		return true
+		b = loginBucket{resetAt: now.Add(loginWindow)}
 	}
-	return b.fails < loginMaxFailures
+	if b.fails+b.reserved >= loginMaxFailures {
+		return false
+	}
+	b.reserved++
+	l.buckets[ip] = b
+	return true
 }
 
 func (l *loginLimiter) recordFail(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	l.pruneAndCapLocked(now, ip)
 	b, ok := l.buckets[ip]
 	if !ok || now.After(b.resetAt) {
 		b = loginBucket{resetAt: now.Add(loginWindow)}
 	}
+	if b.reserved > 0 {
+		b.reserved--
+	}
 	b.fails++
+	l.buckets[ip] = b
+}
+
+func (l *loginLimiter) release(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[ip]
+	if !ok {
+		return
+	}
+	if b.reserved > 0 {
+		b.reserved--
+	}
+	if b.fails == 0 && b.reserved == 0 {
+		delete(l.buckets, ip)
+		return
+	}
 	l.buckets[ip] = b
 }
 
@@ -147,7 +197,7 @@ func (s *Server) clientIP(r *http.Request) string {
 	}
 	// Walk the forwarded chain from the proxy side. The rightmost untrusted
 	// address is the real client; a spoofed prefix cannot win.
-	for _, raw := range reverseSplit(r.Header.Get("X-Forwarded-For")) {
+	for _, raw := range reverseSplit(strings.Join(r.Header.Values("X-Forwarded-For"), ",")) {
 		ip := net.ParseIP(strings.TrimSpace(raw))
 		if ip == nil {
 			break
@@ -158,6 +208,39 @@ func (s *Server) clientIP(r *http.Request) string {
 		}
 	}
 	return candidate
+}
+
+func (s *Server) peerTrusted(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer := net.ParseIP(strings.TrimSpace(host))
+	if peer == nil {
+		return false
+	}
+	trusted := s.trustedProxies
+	if len(trusted) == 0 {
+		trusted = defaultTrustedProxySet()
+	}
+	return trusted.contains(peer)
+}
+
+func (s *Server) isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !s.peerTrusted(r) {
+		return false
+	}
+	for _, raw := range reverseSplit(strings.Join(r.Header.Values("X-Forwarded-Proto"), ",")) {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		return strings.EqualFold(v, "https")
+	}
+	return false
 }
 
 func reverseSplit(value string) []string {
@@ -173,7 +256,7 @@ func reverseSplit(value string) []string {
 
 func (s *Server) withOriginCheck(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !sameOriginOK(r) {
+		if !s.sameOriginOK(r) {
 			writeErr(w, http.StatusForbidden, "origin doğrulanamadı")
 			return
 		}
@@ -183,7 +266,7 @@ func (s *Server) withOriginCheck(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) withWebSocketOriginCheck(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if strings.TrimSpace(r.Header.Get("Origin")) == "" || !sameOriginOK(r) {
+		if strings.TrimSpace(r.Header.Get("Origin")) == "" || !s.sameOriginOK(r) {
 			writeErr(w, http.StatusForbidden, "origin doğrulanamadı")
 			return
 		}
@@ -191,7 +274,7 @@ func (s *Server) withWebSocketOriginCheck(next http.HandlerFunc) http.HandlerFun
 	}
 }
 
-func sameOriginOK(r *http.Request) bool {
+func (s *Server) sameOriginOK(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
@@ -200,7 +283,16 @@ func sameOriginOK(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if s.isHTTPS(r) && !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	return u.Host != "" && strings.EqualFold(u.Host, r.Host)
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess store.Session)
@@ -233,7 +325,7 @@ func (s *Server) sessionFromCookies(r *http.Request) (store.Session, bool) {
 
 func (s *Server) auth(requireCSRF bool, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if requireCSRF && !sameOriginOK(r) {
+		if requireCSRF && !s.sameOriginOK(r) {
 			writeErr(w, http.StatusForbidden, "origin doğrulanamadı")
 			return
 		}
@@ -249,7 +341,7 @@ func (s *Server) auth(requireCSRF bool, fn authedHandler) http.HandlerFunc {
 		}
 		if requireCSRF {
 			got := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
-			if got == "" || got != sess.CSRF {
+			if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRF)) != 1 {
 				writeErr(w, http.StatusForbidden, "CSRF belirteci geçersiz")
 				return
 			}
@@ -279,7 +371,7 @@ func (s *Server) admin(requireCSRF bool, fn authedHandler) http.HandlerFunc {
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := s.isHTTPS(r)
 	// When a parent cookie scope is configured, drop any prior host-only copy
 	// and emit one shared subdomain cookie so the forward-auth gate sees it.
 	if s.cfg.CookieDomain != "" {
@@ -315,7 +407,39 @@ const (
 
 type ssoTokenEntry struct {
 	sessionToken string
+	username     string
+	createdAt    time.Time
 	expires      time.Time
+}
+
+func (s *Server) revokeSSOTokensForSession(sessionToken string) {
+	if sessionToken == "" {
+		return
+	}
+	s.ssoMu.Lock()
+	for k, e := range s.ssoTokens {
+		if e.sessionToken == sessionToken {
+			delete(s.ssoTokens, k)
+		}
+	}
+	s.ssoMu.Unlock()
+}
+
+func (s *Server) revokeSSOTokensForUser(username, sessionToken string) {
+	s.ssoMu.Lock()
+	for k, e := range s.ssoTokens {
+		if (sessionToken != "" && e.sessionToken == sessionToken) ||
+			(username != "" && strings.EqualFold(e.username, username)) {
+			delete(s.ssoTokens, k)
+		}
+	}
+	s.ssoMu.Unlock()
+}
+
+func (s *Server) clearAllSSOTokens() {
+	s.ssoMu.Lock()
+	s.ssoTokens = map[string]ssoTokenEntry{}
+	s.ssoMu.Unlock()
 }
 
 func (s *Server) ssoCookieSession(r *http.Request) (string, bool) {
@@ -358,14 +482,34 @@ func (s *Server) issueSSOCookie(w http.ResponseWriter, secure bool, sess store.S
 		s.ssoTokens = map[string]ssoTokenEntry{}
 	}
 	for k, e := range s.ssoTokens {
-		if now.After(e.expires) {
+		if now.After(e.expires) || e.sessionToken == sess.Token {
 			delete(s.ssoTokens, k)
 		}
 	}
-	if len(s.ssoTokens) >= 512 {
-		s.ssoTokens = map[string]ssoTokenEntry{}
+	for len(s.ssoTokens) >= 512 {
+		oldestKey := ""
+		var oldestTime time.Time
+		for k, e := range s.ssoTokens {
+			t := e.createdAt
+			if t.IsZero() {
+				t = e.expires
+			}
+			if oldestKey == "" || t.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = t
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.ssoTokens, oldestKey)
 	}
-	s.ssoTokens[token] = ssoTokenEntry{sessionToken: sess.Token, expires: exp}
+	s.ssoTokens[token] = ssoTokenEntry{
+		sessionToken: sess.Token,
+		username:     sess.Username,
+		createdAt:    now,
+		expires:      exp,
+	}
 	s.ssoMu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name:     ssoCookieName,
@@ -380,7 +524,7 @@ func (s *Server) issueSSOCookie(w http.ResponseWriter, secure bool, sess store.S
 }
 
 func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := s.isHTTPS(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
@@ -470,8 +614,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			// redirect lands on an already signed-in Alcove and loops back to
 			// the app without ever getting a fresh cookie.
 			if !sess.Locked && !s.store.MustChangePasswordFor(sess.Username) && !s.hasValidSSORefresh(r, sess.Token) {
-				secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-				s.issueSSOCookie(w, secure, sess)
+				s.issueSSOCookie(w, s.isHTTPS(r), sess)
 			}
 			resp["authenticated"] = true
 			resp["locked"] = sess.Locked
@@ -506,7 +649,11 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 // SetupToken returns the one-time first-run setup secret. It is printed on the
 // host console at startup and required by POST /api/auth/setup, so a network
 // peer cannot claim the administrator account before the owner completes setup.
-func (s *Server) SetupToken() string { return s.setupToken }
+func (s *Server) SetupToken() string {
+	s.setupTokenMu.Lock()
+	defer s.setupTokenMu.Unlock()
+	return s.setupToken
+}
 
 func newSetupToken() string {
 	raw := make([]byte, 16)
@@ -532,7 +679,10 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	got := strings.TrimSpace(body.SetupToken)
-	if s.setupToken == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.setupToken)) != 1 {
+	s.setupTokenMu.Lock()
+	expected := s.setupToken
+	s.setupTokenMu.Unlock()
+	if expected == "" || subtle.ConstantTimeCompare([]byte(got), []byte(expected)) != 1 {
 		writeErr(w, http.StatusForbidden, "kurulum anahtarı gerekli — sunucu konsolunda yazar")
 		return
 	}
@@ -541,7 +691,9 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.setupTokenMu.Lock()
 	s.setupToken = ""
+	s.setupTokenMu.Unlock()
 	s.setSessionCookie(w, r, sess)
 	resp := map[string]any{
 		"authenticated":  true,
@@ -568,10 +720,12 @@ func (s *Server) handleAuthRecover(w http.ResponseWriter, r *http.Request) {
 		NewPassword string `json:"new_password"`
 	}
 	if err := decodeJSON(w, r, &body, 8<<10); err != nil {
+		s.limiter.release(ip)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if len(body.NewPassword) < 6 {
+		s.limiter.release(ip)
 		writeErr(w, http.StatusBadRequest, "yeni parola en az 6 karakter olmalı")
 		return
 	}
@@ -582,14 +736,17 @@ func (s *Server) handleAuthRecover(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnauthorized, err.Error())
 			return
 		}
+		s.limiter.release(ip)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.limiter.reset(ip)
 	if s.store.IsAdminUsername(sess.Username) {
 		s.clearAllSysUnlocks()
+		s.clearAllSSOTokens()
 	} else {
 		s.clearSysUnlock(sess.Token)
+		s.revokeSSOTokensForUser(sess.Username, sess.Token)
 	}
 	s.setSessionCookie(w, r, sess)
 	resp := map[string]any{
@@ -619,18 +776,30 @@ func (s *Server) handleAuthRecover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	ip := s.clientIP(r)
+	if !s.confirmLimit.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "çok fazla başarısız deneme — birkaç dakika bekleyin")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 	}
 	if err := decodeJSON(w, r, &body, 8<<10); err != nil {
+		s.confirmLimit.release(ip)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	codes, err := s.store.RegenerateRecoveryCodesForUser(sess.Username, body.CurrentPassword)
 	if err != nil {
+		if errors.Is(err, store.ErrProfilePasswordWrong) {
+			s.confirmLimit.recordFail(ip)
+		} else {
+			s.confirmLimit.release(ip)
+		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.confirmLimit.reset(ip)
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes, "recovery_codes_remaining": len(codes)})
 }
 
@@ -645,6 +814,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := decodeJSON(w, r, &body, 8<<10); err != nil {
+		s.limiter.release(ip)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -666,6 +836,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if lockedToken != "" {
 		s.store.DeleteSession(lockedToken)
 		s.clearSysUnlock(lockedToken)
+		s.revokeSSOTokensForSession(lockedToken)
 	}
 	s.setSessionCookie(w, r, sess)
 	isAdmin := s.store.IsAdminUsername(sess.Username)
@@ -700,11 +871,13 @@ func (s *Server) handleAuthLock(w http.ResponseWriter, _ *http.Request, sess sto
 		return
 	}
 	s.clearSysUnlock(sess.Token)
+	s.revokeSSOTokensForSession(sess.Token)
 	writeJSON(w, http.StatusOK, map[string]bool{"locked": true})
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request, sess store.Session) {
 	s.clearSysUnlock(sess.Token)
+	s.revokeSSOTokensForSession(sess.Token)
 	s.store.DeleteSession(sess.Token)
 	s.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -717,27 +890,41 @@ func (s *Server) handleAuthLogoutAll(w http.ResponseWriter, r *http.Request, ses
 	}
 	if s.store.IsAdminUsername(sess.Username) {
 		s.clearAllSysUnlocks()
+		s.clearAllSSOTokens()
 	} else {
 		s.clearSysUnlock(sess.Token)
+		s.revokeSSOTokensForUser(sess.Username, sess.Token)
 	}
 	s.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleFirstPassword(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	ip := s.clientIP(r)
+	if !s.confirmLimit.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "çok fazla başarısız deneme — birkaç dakika bekleyin")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
 	if err := decodeJSON(w, r, &body, 8<<10); err != nil {
+		s.confirmLimit.release(ip)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	codes, err := s.store.CompleteFirstPassword(sess.Username, sess.Token, body.CurrentPassword, body.NewPassword)
 	if err != nil {
+		if errors.Is(err, store.ErrProfilePasswordWrong) {
+			s.confirmLimit.recordFail(ip)
+		} else {
+			s.confirmLimit.release(ip)
+		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.confirmLimit.reset(ip)
 	if s.store.IsAdminUsername(sess.Username) {
 		s.clearAllSysUnlocks()
 	} else {
@@ -752,18 +939,30 @@ func (s *Server) handleFirstPassword(w http.ResponseWriter, r *http.Request, ses
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	ip := s.clientIP(r)
+	if !s.confirmLimit.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "çok fazla başarısız deneme — birkaç dakika bekleyin")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
 	if err := decodeJSON(w, r, &body, 8<<10); err != nil {
+		s.confirmLimit.release(ip)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := s.store.ChangePasswordFor(sess.Username, sess.Token, body.CurrentPassword, body.NewPassword); err != nil {
+		if errors.Is(err, store.ErrProfilePasswordWrong) {
+			s.confirmLimit.recordFail(ip)
+		} else {
+			s.confirmLimit.release(ip)
+		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.confirmLimit.reset(ip)
 	if s.store.IsAdminUsername(sess.Username) {
 		s.clearAllSysUnlocks()
 	} else {
@@ -790,8 +989,12 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request, ses
 	}
 	profile, err := s.store.UpdateOwnProfile(sess.Username, body)
 	if err != nil {
-		if passwordAttempt && errors.Is(err, store.ErrProfilePasswordWrong) {
-			s.profileLimit.recordFail(ip)
+		if passwordAttempt {
+			if errors.Is(err, store.ErrProfilePasswordWrong) {
+				s.profileLimit.recordFail(ip)
+			} else {
+				s.profileLimit.release(ip)
+			}
 		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

@@ -16,7 +16,11 @@ func (s *Server) handleListDesktops(w http.ResponseWriter, _ *http.Request, _ st
 	})
 }
 
-func (s *Server) handleVNCWS(w http.ResponseWriter, r *http.Request, _ store.Session) {
+func (s *Server) handleVNCWS(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	if s.cfg.DemoMode {
+		writeErr(w, http.StatusForbidden, "demo modunda VNC kapalı")
+		return
+	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	var tcpAddr string
 	switch id {
@@ -48,7 +52,14 @@ func (s *Server) handleVNCWS(w http.ResponseWriter, r *http.Request, _ store.Ses
 		}
 		tcpAddr = addr
 	}
-	vnc.ServeProxy(w, r, tcpAddr)
+	token := sess.Token
+	vnc.ServeProxy(w, r, tcpAddr, func() bool {
+		cur, ok := s.store.ValidateSession(token)
+		if !ok || cur.Locked {
+			return false
+		}
+		return !s.store.MustChangePasswordFor(cur.Username)
+	})
 }
 
 func (s *Server) handleListSSHHosts(w http.ResponseWriter, _ *http.Request, _ store.Session) {

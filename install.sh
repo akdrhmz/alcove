@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="${ALCOVE_REPO:-akdrhmz/alcove}"
-RELEASE_TAG="v0.1.52"
+RELEASE_TAG="v0.1.53"
 PORT="8080"
 BUILD_LOCAL=0
 USER_MODE=0
@@ -17,6 +17,7 @@ usage() {
 Alcove Kurulum Betiği (Linux / Raspberry Pi)
 
 Kullanım:
+  curl -fsSL https://kadirhamza.com/install.sh | bash
   ./install.sh [seçenekler]
 
 Seçenekler:
@@ -37,7 +38,7 @@ while [[ $# -gt 0 ]]; do
     --user) USER_MODE=1; shift ;;
     --port)
       PORT="${2:-}"
-      if [[ -z "$PORT" || ! "$PORT" =~ ^[0-9]+$ || "$PORT" -lt 1 || "$PORT" -gt 65535 ]]; then
+      if [[ -z "$PORT" || ! "$PORT" =~ ^[1-9][0-9]*$ || "$PORT" -lt 1 || "$PORT" -gt 65535 ]]; then
         echo "Hata: Geçersiz port numarası: $PORT" >&2
         exit 1
       fi
@@ -63,6 +64,10 @@ die()  { printf '\033[1;31m[Hata]\033[0m %s\n' "$*" >&2; exit 1; }
 
 if [[ "$(uname -s)" != "Linux" ]]; then
   die "Bu kurulum betiği yalnızca Linux (ve Raspberry Pi OS) içindir."
+fi
+
+if [[ ! "$TRIVY_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  die "Geçersiz ALCOVE_TRIVY_VERSION değeri: ${TRIVY_VERSION} (beklenen biçim: X.Y.Z)"
 fi
 
 RAW_ARCH="$(uname -m)"
@@ -138,9 +143,13 @@ build_from_source() {
   local gomaj="${gover#go}"; gomaj="${gomaj%%[!0-9.]*}"
   if [[ -n "$gomaj" ]]; then
     local IFS=.
-    local gmaj gmin
-    read -r gmaj gmin _ <<<"$gomaj"
-    if [[ "${gmaj:-0}" -lt 1 ]] || { [[ "${gmaj:-0}" -eq 1 ]] && [[ "${gmin:-0}" -lt 26 ]]; }; then
+    local gmaj gmin gpatch
+    read -r gmaj gmin gpatch _ <<<"$gomaj"
+    gmaj="${gmaj:-0}"; gmin="${gmin:-0}"; gpatch="${gpatch:-0}"
+    if [[ ! "$gmaj" =~ ^[0-9]+$ || ! "$gmin" =~ ^[0-9]+$ || ! "$gpatch" =~ ^[0-9]+$ ]] \
+      || [[ "$gmaj" -lt 1 ]] \
+      || { [[ "$gmaj" -eq 1 ]] && [[ "$gmin" -lt 26 ]]; } \
+      || { [[ "$gmaj" -eq 1 ]] && [[ "$gmin" -eq 26 ]] && [[ "$gpatch" -lt 12 ]]; }; then
       die "--build için Go 1.26.12+ gerekli (bulunan: ${gover}). go.mod daha eski araç zinciriyle derlemeyi reddeder."
     fi
   fi
@@ -185,7 +194,7 @@ except (ValueError, TypeError, AttributeError, KeyError):
     { IFS= read -r asset_url; IFS= read -r rec_sums_url || true; } <<< "$release_assets"
   else
     local urls tag
-    tag="$(printf '%s\n' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' | cut -d '"' -f4 || true)"
+    tag="$(printf '%s\n' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 | cut -d '"' -f4 || true)"
     [[ "$tag" == "$RELEASE_TAG" ]] || { warn "Release etiketi beklenen sürümle eşleşmedi."; return 1; }
     urls="$(printf '%s\n' "$json" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"https://[^"]+"' | cut -d '"' -f4 || true)"
     asset_url="$(printf '%s\n' "$urls" | grep -Ei "$asset_pattern" | head -n1 || true)"
@@ -224,7 +233,7 @@ except (ValueError, TypeError, AttributeError, KeyError):
       mkdir -p "${TMP_DIR}/extract"
       tar -xzf "$dl_file" -C "${TMP_DIR}/extract"
       local found
-      found="$(find "${TMP_DIR}/extract" -type f -name 'alcove*' | head -n1 || true)"
+      found="$(find "${TMP_DIR}/extract" -type f \( -name 'alcove' -o -name 'alcove-linux-*' \) | head -n1 || true)"
       [[ -n "$found" ]] || { warn "Arşivde alcove ikilisi bulunamadı."; return 1; }
       cp "$found" "$TMP_BIN"
       ;;
@@ -239,7 +248,7 @@ except (ValueError, TypeError, AttributeError, KeyError):
         return 1
       fi
       local found
-      found="$(find "${TMP_DIR}/extract" -type f -name 'alcove*' | head -n1 || true)"
+      found="$(find "${TMP_DIR}/extract" -type f \( -name 'alcove' -o -name 'alcove-linux-*' \) | head -n1 || true)"
       [[ -n "$found" ]] || { warn "Arşivde alcove ikilisi bulunamadı."; return 1; }
       cp "$found" "$TMP_BIN"
       ;;
@@ -248,7 +257,18 @@ except (ValueError, TypeError, AttributeError, KeyError):
       ;;
   esac
   chmod 0755 "$TMP_BIN"
-  if [[ "$("$TMP_BIN" --version 2>/dev/null || true)" != "alcove ${RELEASE_TAG#v}" ]]; then
+  local got_ver="" ver_rc=0
+  got_ver="$("$TMP_BIN" --version 2>/dev/null)" || ver_rc=$?
+  if [[ "$ver_rc" -ne 0 && -z "$got_ver" && -n "${BIN_DIR:-}" ]]; then
+    # /tmp may be mounted noexec; verify from a staging path inside BIN_DIR.
+    local stage_bin="${BIN_DIR}/.alcove.verify.$$"
+    ${SUDO:-} mkdir -p "$BIN_DIR"
+    if ${SUDO:-} install -m 0755 "$TMP_BIN" "$stage_bin"; then
+      got_ver="$("$stage_bin" --version 2>/dev/null || true)"
+      ${SUDO:-} rm -f "$stage_bin"
+    fi
+  fi
+  if [[ "$got_ver" != "alcove ${RELEASE_TAG#v}" ]]; then
     warn "İkili sürümü ${RELEASE_TAG} ile eşleşmedi; kurulum iptal edildi."
     rm -f "$TMP_BIN"
     return 1
@@ -272,6 +292,14 @@ extract_zip() {
 }
 
 install_rclone() {
+  local rc_dest_dir="$BIN_DIR"
+  if [[ "$USER_MODE" -eq 1 ]]; then
+    rc_dest_dir="${DATA_DIR}/bin"
+  fi
+  if [[ -x "${rc_dest_dir}/rclone" ]]; then
+    ok "rclone zaten kurulu (${rc_dest_dir}/rclone)"
+    return 0
+  fi
   if command -v rclone >/dev/null 2>&1; then
     ok "rclone zaten kurulu ($(rclone version 2>/dev/null | head -n1 || echo 'mevcut'))"
     return 0
@@ -305,9 +333,9 @@ install_rclone() {
         local rc_bin
         rc_bin="$(find "$rc_dir" -type f -name rclone | head -n1 || true)"
         if [[ -n "$rc_bin" ]]; then
-          $SUDO mkdir -p "$BIN_DIR"
-          $SUDO install -m 0755 "$rc_bin" "${BIN_DIR}/rclone"
-          ok "rclone ${rc_ver} resmi statik arşivden kuruldu ve SHA-256 doğrulandı (${BIN_DIR}/rclone)."
+          $SUDO mkdir -p "$rc_dest_dir"
+          $SUDO install -m 0755 "$rc_bin" "${rc_dest_dir}/rclone"
+          ok "rclone ${rc_ver} resmi statik arşivden kuruldu ve SHA-256 doğrulandı (${rc_dest_dir}/rclone)."
           return 0
         fi
       else
@@ -368,12 +396,25 @@ PY
 }
 
 install_trivy() {
-  if command -v trivy >/dev/null 2>&1; then
-    ok "trivy zaten kurulu ($(trivy --version 2>/dev/null | awk 'NR==1{print $2}' || echo 'mevcut'))"
+  local files_root_norm="${FILES_ROOT%/}"
+  local bin_dir_norm="${BIN_DIR%/}"
+  local existing_trivy=""
+  existing_trivy="$(command -v trivy 2>/dev/null || true)"
+  if [[ -n "$existing_trivy" && "$existing_trivy" != "${files_root_norm}"/* ]]; then
+    ok "trivy zaten kurulu ($("$existing_trivy" --version 2>/dev/null | awk 'NR==1{print $2}' || echo 'mevcut'))"
+    return 0
+  fi
+  if [[ "$bin_dir_norm" == "$files_root_norm" || "$bin_dir_norm" == "${files_root_norm}/"* ]]; then
+    warn "Kullanıcı modunda Trivy ${BIN_DIR} içine kurulmaz (ALCOVE_FILES_ROOT=${FILES_ROOT} altındaki ikililer güvenlik nedeniyle çalıştırılmaz). Güvenlik Merkezi taraması için Trivy'yi dosya kökü dışına (ör. /usr/local/bin/trivy) kurun veya ALCOVE_TRIVY_BIN ile yol verin."
     return 0
   fi
   if [[ -x "${BIN_DIR}/trivy" ]]; then
     ok "trivy zaten kurulu (${BIN_DIR}/trivy)"
+    return 0
+  fi
+
+  if [[ ! "$TRIVY_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    warn "Geçersiz ALCOVE_TRIVY_VERSION değeri (${TRIVY_VERSION}); Trivy kurulumu atlandı."
     return 0
   fi
 
@@ -456,7 +497,9 @@ else
 fi
 
 $SUDO mkdir -p "$BIN_DIR" "$DATA_DIR" "$SERVICE_DIR"
-$SUDO install -m 0755 "$TMP_BIN" "$ALCOVE_BIN"
+STAGING_BIN="${BIN_DIR}/.alcove.new.$$"
+$SUDO install -m 0755 "$TMP_BIN" "$STAGING_BIN"
+$SUDO mv -f "$STAGING_BIN" "$ALCOVE_BIN"
 ok "İkili kuruldu: ${ALCOVE_BIN}"
 
 detect_pkg_manager() {
@@ -517,11 +560,11 @@ install_docker() {
     case "$pm" in
       apt)
         $SUDO apt-get update -y >/dev/null 2>&1 || true
-        DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y docker.io || rc=1
+        $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io || rc=1
         if [[ "$rc" -eq 0 ]] && ! have_docker_compose; then
-          DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y docker-compose-v2 >/dev/null 2>&1 \
-            || DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y docker-compose-plugin >/dev/null 2>&1 \
-            || DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y docker-compose >/dev/null 2>&1 || true
+          $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-compose-v2 >/dev/null 2>&1 \
+            || $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-compose-plugin >/dev/null 2>&1 \
+            || $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-compose >/dev/null 2>&1 || true
         fi
         ;;
       dnf)
@@ -598,7 +641,7 @@ install_disk_helper() {
   local helper="/usr/local/sbin/alcove-disk-helper"
   $SUDO mkdir -p /usr/local/sbin /etc/default /etc/sudoers.d
   $SUDO tee "$helper" >/dev/null <<'HELPER'
-#!/bin/bash
+#!/bin/sh
 # Alcove disk bölümü bağlama yardımcısı — yalnız root çalışır.
 # Mantık Alcove ikilisinin içindedir (openat2 tabanlı; doğrulama ile mount
 # arasındaki sembolik bağlantı yarışı yoktur).
@@ -606,9 +649,9 @@ install_disk_helper() {
 #   alcove-disk-helper mount <aygıt> <hedef-klasör>
 #   alcove-disk-helper unmount <hedef-klasör>
 # Kurulum ve sudoers kuralı: docs/DISK-ATAMA.md
-set -euo pipefail
+set -eu
 [ "$(id -u)" -eq 0 ] || { echo "alcove-disk-helper: root olarak çalıştırılmalı" >&2; exit 1; }
-exec /usr/local/bin/alcove disk-helper "$@"
+exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/alcove disk-helper "$@"
 HELPER
   $SUDO chmod 0755 "$helper"
   $SUDO tee /etc/default/alcove-disk >/dev/null <<EOF
@@ -624,15 +667,24 @@ EOF
     warn "Disk bölümü bağlama kuralı yazılamadı: geçersiz kullanıcı ${TARGET_USER}"
     return 0
   fi
-  $SUDO tee /etc/sudoers.d/alcove-disk >/dev/null <<EOF
+  local sudoers_tmp="${TMP_DIR}/sudoers-alcove-disk"
+  cat > "$sudoers_tmp" <<EOF
+Defaults!${helper} env_reset
 ${TARGET_USER} ALL=(root) NOPASSWD: ${helper}
 EOF
-  $SUDO chmod 0440 /etc/sudoers.d/alcove-disk
-  if command -v visudo >/dev/null 2>&1 && ! $SUDO visudo -cf /etc/sudoers.d/alcove-disk >/dev/null 2>&1; then
-    $SUDO rm -f /etc/sudoers.d/alcove-disk
+  local visudo_bin=""
+  if command -v visudo >/dev/null 2>&1; then
+    visudo_bin="$(command -v visudo)"
+  elif [[ -x /usr/sbin/visudo ]]; then
+    visudo_bin="/usr/sbin/visudo"
+  elif [[ -x /sbin/visudo ]]; then
+    visudo_bin="/sbin/visudo"
+  fi
+  if [[ -n "$visudo_bin" ]] && ! "$visudo_bin" -cf "$sudoers_tmp" >/dev/null 2>&1; then
     warn "sudoers kuralı doğrulanamadı; disk bölümü bağlama kapalı kalacak."
     return 0
   fi
+  $SUDO install -o root -g root -m 0440 "$sudoers_tmp" /etc/sudoers.d/alcove-disk
   ok "Disk bölümü bağlama yardımcısı ve sudo kuralı kuruldu (${TARGET_USER})."
 }
 
@@ -665,9 +717,11 @@ Type=simple
 ExecStart=${ALCOVE_BIN}
 # Loopback only: reach the admin console through a TLS-terminating reverse
 # proxy (or an SSH tunnel). Opt in to wider binds with ALCOVE_LISTEN.
+Environment=PATH=${BIN_DIR}:/usr/local/bin:/usr/bin:/bin
 Environment=ALCOVE_LISTEN=127.0.0.1:${PORT}
 Environment=ALCOVE_DATA_DIR=${DATA_DIR}
 Environment=ALCOVE_FILES_ROOT=${FILES_ROOT}
+EnvironmentFile=-%h/.config/alcove/env
 Restart=on-failure
 RestartSec=3
 
@@ -679,7 +733,7 @@ else
   # and make sure the data directory is owned by that user.
   SERVICE_USER_LINE=""
   if [[ -n "${TARGET_USER:-}" && "${TARGET_USER}" != "root" ]]; then
-    $SUDO chown -R "${TARGET_USER}:${TARGET_USER}" "${DATA_DIR}" 2>/dev/null || true
+    $SUDO chown -R "${TARGET_USER}:" "${DATA_DIR}"
     SERVICE_USER_LINE="User=${TARGET_USER}"
   fi
   $SUDO tee "$SERVICE_FILE" >/dev/null <<EOF
@@ -697,6 +751,7 @@ ${SERVICE_USER_LINE}
 Environment=ALCOVE_LISTEN=127.0.0.1:${PORT}
 Environment=ALCOVE_DATA_DIR=${DATA_DIR}
 Environment=ALCOVE_FILES_ROOT=${FILES_ROOT}
+EnvironmentFile=-/etc/default/alcove
 Restart=on-failure
 RestartSec=3
 
@@ -707,13 +762,13 @@ fi
 
 if command -v systemctl >/dev/null 2>&1; then
   if [[ "$USER_MODE" -eq 1 ]]; then
-    if systemctl --user daemon-reload && systemctl --user enable --now alcove.service; then
+    if systemctl --user daemon-reload && systemctl --user enable alcove.service && systemctl --user restart alcove.service; then
       ok "alcove.service (kullanıcı modu) başlatıldı."
     else
       warn "systemctl --user başlatılamadı. Manuel çalıştırmak için: ${ALCOVE_BIN}"
     fi
   else
-    if $SUDO systemctl daemon-reload && $SUDO systemctl enable --now alcove.service; then
+    if $SUDO systemctl daemon-reload && $SUDO systemctl enable alcove.service && $SUDO systemctl restart alcove.service; then
       ok "alcove.service etkinleştirildi ve başlatıldı."
     else
       warn "systemd servisi başlatılamadı. Manuel çalıştırmak için: ${ALCOVE_BIN}"
@@ -723,17 +778,9 @@ else
   warn "systemctl bulunamadı; servis oluşturulmadı. Çalıştırmak için: ${ALCOVE_BIN}"
 fi
 
-HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-if [[ -z "$HOST_IP" ]]; then
-  HOST_IP="127.0.0.1"
-fi
-
 echo
 ok "Alcove kurulumu tamamlandı!"
 echo "   Yerel Erişim:  http://127.0.0.1:${PORT} (yalnız 127.0.0.1 dinlenir; dışarıdan erişim için TLS'li ters vekil kullanın)"
-if [[ "${ALCOVE_ALLOW_LAN_BIND:-0}" == "1" ]]; then
-  echo "   LAN Erişimi:   http://${HOST_IP}:${PORT} (ALCOVE_ALLOW_LAN_BIND=1)"
-fi
 echo "   Veri Dizini:   ${DATA_DIR}"
 if command -v systemctl >/dev/null 2>&1 && [[ -f "${SERVICE_FILE}" ]]; then
   echo "   Servis Dosyası:${SERVICE_FILE}"

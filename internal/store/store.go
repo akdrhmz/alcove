@@ -27,7 +27,7 @@ const (
 	pbkdf2Iterations     = 310000
 	sessionTTL           = 7 * 24 * time.Hour
 	activeSessionWindow  = 2 * time.Minute
-	sessionTouchInterval = 30 * time.Second
+	sessionTouchInterval = 5 * time.Minute
 )
 
 type AdminAccount struct {
@@ -531,12 +531,15 @@ func (s *Store) SetupAdmin(username, password string) (Session, error) {
 // SetupAdminWithRecovery creates the first administrator and returns the
 // one-time display set of recovery codes.
 func (s *Store) SetupAdminWithRecovery(username, password string) (Session, []string, error) {
-	username = strings.TrimSpace(username)
-	if len(username) < 2 || len(username) > 48 {
-		return Session{}, nil, errors.New("kullanıcı adı 2–48 karakter olmalı")
+	username, err := normalizeUsername(username)
+	if err != nil {
+		return Session{}, nil, err
 	}
 	if len(password) < 6 {
 		return Session{}, nil, errors.New("parola en az 6 karakter olmalı")
+	}
+	if len(password) > 256 {
+		return Session{}, nil, errors.New("parola en fazla 256 karakter olabilir")
 	}
 
 	salt := make([]byte, 16)
@@ -556,6 +559,16 @@ func (s *Store) SetupAdminWithRecovery(username, password string) (Session, []st
 	if s.state.Admin != nil && s.state.Admin.Username != "" {
 		return Session{}, nil, errors.New("kurulum zaten tamamlandı")
 	}
+	oldAdmin := s.state.Admin
+	oldRecovery := s.state.RecoveryCodes
+	oldRecoveryAt := s.state.RecoveryCodesAt
+	oldSessions := append([]Session(nil), s.state.Sessions...)
+	restore := func() {
+		s.state.Admin = oldAdmin
+		s.state.RecoveryCodes = oldRecovery
+		s.state.RecoveryCodesAt = oldRecoveryAt
+		s.state.Sessions = oldSessions
+	}
 	s.state.Admin = &AdminAccount{
 		Username:     username,
 		PasswordSalt: hex.EncodeToString(salt),
@@ -566,10 +579,15 @@ func (s *Store) SetupAdminWithRecovery(username, password string) (Session, []st
 	s.state.RecoveryCodesAt = time.Now().UTC()
 	sess := newSession(username)
 	s.state.Sessions = append(s.state.Sessions, sess)
-	if err := s.saveLocked(); err != nil {
+	if err := s.writeAdminSettings(); err != nil {
+		restore()
 		return Session{}, nil, err
 	}
-	_ = s.writeAdminSettings()
+	if err := s.saveLocked(); err != nil {
+		removeSettingsDir(filepath.Join(s.dir, "users", settingsKey(username)))
+		restore()
+		return Session{}, nil, err
+	}
 	_ = os.Remove(s.preSetupSettingsPath())
 	return sess, plainCodes, nil
 }
@@ -624,10 +642,16 @@ func (s *Store) Login(username, password string) (Session, error) {
 	now := time.Now()
 	if memberIndex >= 0 {
 		i := s.memberIndexLocked(canonical)
-		if i < 0 || s.state.Users[i].Disabled {
+		if i < 0 || s.state.Users[i].Disabled ||
+			s.state.Users[i].PasswordSalt != saltHex || s.state.Users[i].PasswordHash != expectedHash {
 			return Session{}, errors.New("kullanıcı adı veya parola hatalı")
 		}
 		s.state.Users[i].LastLoginAt = now.UTC()
+	} else {
+		if s.state.Admin == nil || !strings.EqualFold(s.state.Admin.Username, canonical) ||
+			s.state.Admin.PasswordSalt != saltHex || s.state.Admin.PasswordHash != expectedHash {
+			return Session{}, errors.New("kullanıcı adı veya parola hatalı")
+		}
 	}
 	sess := Session{
 		Token:      randomHex(32),
@@ -648,6 +672,9 @@ func (s *Store) ChangePassword(keepToken, currentPass, newPass string) error {
 	if len(newPass) < 6 {
 		return errors.New("yeni parola en az 6 karakter olmalı")
 	}
+	if len(newPass) > 256 {
+		return errors.New("yeni parola en fazla 256 karakter olabilir")
+	}
 	s.mu.Lock()
 	if s.state.Admin == nil {
 		s.mu.Unlock()
@@ -663,7 +690,7 @@ func (s *Store) ChangePassword(keepToken, currentPass, newPass string) error {
 	}
 	got, err := hashPassword(currentPass, salt)
 	if err != nil || subtle.ConstantTimeCompare([]byte(got), []byte(expectedHash)) != 1 {
-		return errors.New("mevcut parola hatalı")
+		return ErrProfilePasswordWrong
 	}
 	newSalt := make([]byte, 16)
 	_, _ = rand.Read(newSalt)
@@ -676,6 +703,9 @@ func (s *Store) ChangePassword(keepToken, currentPass, newPass string) error {
 	defer s.mu.Unlock()
 	if s.state.Admin == nil {
 		return errors.New("yönetici hesabı yok")
+	}
+	if s.state.Admin.PasswordSalt != saltHex || s.state.Admin.PasswordHash != expectedHash {
+		return errors.New("hesap değişti, tekrar deneyin")
 	}
 	s.state.Admin.PasswordSalt = hex.EncodeToString(newSalt)
 	s.state.Admin.PasswordHash = newHash
@@ -694,7 +724,7 @@ func (s *Store) ChangePassword(keepToken, currentPass, newPass string) error {
 // current administrator password. Old codes stop working immediately.
 func (s *Store) RegenerateRecoveryCodes(currentPass string) ([]string, error) {
 	if !s.VerifyAdminPassword(currentPass) {
-		return nil, errors.New("mevcut parola hatalı")
+		return nil, ErrProfilePasswordWrong
 	}
 	plain, stored, err := makeRecoveryCodes()
 	if err != nil {
@@ -746,7 +776,7 @@ func (s *Store) RegenerateRecoveryCodesForUser(username, currentPass string) ([]
 	}
 	got, err := hashPassword(currentPass, salt)
 	if err != nil || subtle.ConstantTimeCompare([]byte(got), []byte(expectedHash)) != 1 {
-		return nil, errors.New("mevcut parola hatalı")
+		return nil, ErrProfilePasswordWrong
 	}
 	plain, stored, err := makeRecoveryCodes()
 	if err != nil {
@@ -756,15 +786,17 @@ func (s *Store) RegenerateRecoveryCodesForUser(username, currentPass string) ([]
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if isAdmin {
-		if s.state.Admin == nil || !strings.EqualFold(s.state.Admin.Username, canonical) {
-			return nil, errors.New("yönetici hesabı yok")
+		if s.state.Admin == nil || !strings.EqualFold(s.state.Admin.Username, canonical) ||
+			s.state.Admin.PasswordSalt != saltHex || s.state.Admin.PasswordHash != expectedHash {
+			return nil, errors.New("hesap değişti, tekrar deneyin")
 		}
 		s.state.RecoveryCodes = stored
 		s.state.RecoveryCodesAt = time.Now().UTC()
 	} else {
 		i := s.memberIndexLocked(canonical)
-		if i < 0 {
-			return nil, errors.New("hesap bulunamadı")
+		if i < 0 || s.state.Users[i].Disabled ||
+			s.state.Users[i].PasswordSalt != saltHex || s.state.Users[i].PasswordHash != expectedHash {
+			return nil, errors.New("hesap değişti, tekrar deneyin")
 		}
 		s.state.Users[i].RecoveryCodes = stored
 		s.state.Users[i].RecoveryCodesAt = time.Now().UTC()
@@ -795,6 +827,9 @@ func (s *Store) RecoveryCodeCountFor(username string) int {
 func (s *Store) RedeemRecoveryCode(username, code, newPass string) (Session, []string, error) {
 	if len(newPass) < 6 {
 		return Session{}, nil, errors.New("yeni parola en az 6 karakter olmalı")
+	}
+	if len(newPass) > 256 {
+		return Session{}, nil, errors.New("yeni parola en fazla 256 karakter olabilir")
 	}
 	username = strings.TrimSpace(username)
 	newSalt := make([]byte, 16)
@@ -868,6 +903,9 @@ func (s *Store) RedeemRecoveryCode(username, code, newPass string) (Session, []s
 func (s *Store) ResetAdminPasswordCLI(username, newPass string) ([]string, error) {
 	if len(newPass) < 6 {
 		return nil, errors.New("yeni parola en az 6 karakter olmalı")
+	}
+	if len(newPass) > 256 {
+		return nil, errors.New("yeni parola en fazla 256 karakter olabilir")
 	}
 	username = strings.TrimSpace(username)
 	newSalt := make([]byte, 16)
@@ -1110,16 +1148,17 @@ func (s *Store) SavePrefsFor(profile string, p Preferences) (Preferences, error)
 	p = normalizePrefs(p)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	oldPrefs := s.state.Prefs
+	oldMobile := clonePrefsPtr(s.state.MobilePrefs)
 	if profile == "mobile" {
 		cp := p
 		s.state.MobilePrefs = &cp
 	} else {
 		s.state.Prefs = p
 	}
-	if err := s.saveLocked(); err != nil {
-		return p, err
-	}
 	if err := s.writeAdminSettings(); err != nil {
+		s.state.Prefs = oldPrefs
+		s.state.MobilePrefs = oldMobile
 		return p, err
 	}
 	return p, nil
@@ -1241,6 +1280,7 @@ func normalizePrefs(p Preferences) Preferences {
 	p.HiddenPlaces = normalizePlacesList(p.HiddenPlaces, 30)
 	p.PlacesOrder = normalizePlacesList(p.PlacesOrder, 40)
 	p.OpenListHidden = normalizePlacesList(p.OpenListHidden, 50)
+	p.AppOverrides = normalizeAppOverrides(p.AppOverrides)
 	p.StoreCustomSources = normalizeStoreCustomSources(p.StoreCustomSources)
 	if p.StoreSources != nil {
 		allowed := map[string]bool{"casaos": true, "umbrel": true, "runtipi": true}
@@ -1430,18 +1470,75 @@ func normalizeAppOrder(in []string) []string {
 	return out
 }
 
+var (
+	appOverrideIconRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	appOverrideTones  = map[string]bool{
+		"sky": true, "blue": true, "indigo": true, "violet": true, "purple": true,
+		"fuchsia": true, "pink": true, "rose": true, "red": true, "orange": true,
+		"amber": true, "yellow": true, "lime": true, "green": true, "emerald": true,
+		"teal": true, "cyan": true, "slate": true,
+	}
+)
+
+func normalizeAppOverrides(in map[string]AppOverride) map[string]AppOverride {
+	if len(in) == 0 {
+		return nil
+	}
+	const (
+		maxEntries = 200
+		maxKeyLen  = 128
+		maxURLLen  = 500
+	)
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make(map[string]AppOverride, min(len(keys), maxEntries))
+	for _, rawKey := range keys {
+		k := strings.TrimSpace(rawKey)
+		if k == "" || len(k) > maxKeyLen || strings.ContainsRune(k, 0) {
+			continue
+		}
+		if _, dup := out[k]; dup {
+			continue
+		}
+		ov := in[rawKey]
+		clean := AppOverride{
+			Name: trimRunes(strings.TrimSpace(ov.Name), 80),
+		}
+		icon := strings.TrimSpace(ov.Icon)
+		if appOverrideIconRe.MatchString(icon) {
+			clean.Icon = icon
+		}
+		tone := strings.ToLower(strings.TrimSpace(ov.Tone))
+		if appOverrideTones[tone] {
+			clean.Tone = tone
+		}
+		rawURL := strings.TrimSpace(ov.URL)
+		if rawURL != "" && len(rawURL) <= maxURLLen {
+			if u, err := url.Parse(rawURL); err == nil &&
+				(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) &&
+				u.Host != "" {
+				clean.URL = rawURL
+			}
+		}
+		if clean.Name == "" && clean.URL == "" && clean.Icon == "" && clean.Tone == "" {
+			continue
+		}
+		out[k] = clean
+		if len(out) >= maxEntries {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (s *Store) SavePrefs(p Preferences) (Preferences, error) {
-	p = normalizePrefs(p)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.state.Prefs = p
-	if err := s.saveLocked(); err != nil {
-		return p, err
-	}
-	if err := s.writeAdminSettings(); err != nil {
-		return p, err
-	}
-	return p, nil
+	return s.SavePrefsFor("desktop", p)
 }
 
 func (s *Store) ListBookmarks() []Bookmark {
@@ -1889,14 +1986,19 @@ func (s *Store) ConsumeShareDownload(token string) (FileShare, bool) {
 	for i := range s.state.Shares {
 		if subtle.ConstantTimeCompare([]byte(s.state.Shares[i].Token), []byte(token)) == 1 {
 			if !shareActive(s.state.Shares[i], now) {
+				oldShares := append([]FileShare(nil), s.state.Shares...)
 				s.pruneSharesLocked()
-				_ = s.saveLocked()
+				if err := s.saveLocked(); err != nil {
+					s.state.Shares = oldShares
+				}
 				return FileShare{}, false
 			}
+			oldShares := append([]FileShare(nil), s.state.Shares...)
 			s.state.Shares[i].Downloads++
 			consumed := s.state.Shares[i]
 			s.pruneSharesLocked()
 			if err := s.saveLocked(); err != nil {
+				s.state.Shares = oldShares
 				return FileShare{}, false
 			}
 			return consumed, true
@@ -2193,50 +2295,139 @@ func (s *Store) UpsertWidget(w CustomWidget, keepSecretIfEmpty bool) (CustomWidg
 	defer s.mu.Unlock()
 	for i := range s.state.Widgets {
 		if s.state.Widgets[i].ID == w.ID {
+			old := s.state.Widgets[i]
 			if keepSecretIfEmpty && w.Secret == "" && w.Kind != "notes" {
-				w.Secret = s.state.Widgets[i].Secret
+				w.Secret = old.Secret
 			}
 			s.state.Widgets[i] = w
 			if err := s.saveLocked(); err != nil {
+				s.state.Widgets[i] = old
 				return CustomWidgetInfo{}, err
 			}
 			return toWidgetInfo(w), nil
 		}
 	}
-	if len(s.state.Widgets) >= maxCustomWidgets {
+	ownerCount := 0
+	for _, existing := range s.state.Widgets {
+		if strings.EqualFold(existing.Owner, w.Owner) {
+			ownerCount++
+		}
+	}
+	if ownerCount >= maxCustomWidgets {
 		return CustomWidgetInfo{}, fmt.Errorf("en fazla %d özel widget eklenebilir", maxCustomWidgets)
 	}
+
+	oldWidgets := cloneWidgetsForProfile(s.state.Widgets)
+	oldPrefs := s.state.Prefs
+	oldMobile := clonePrefsPtr(s.state.MobilePrefs)
+	oldUserPrefs := clonePrefsMap(s.state.UserPrefs)
+	oldUserMobile := cloneMobilePrefsMap(s.state.UserMobilePrefs)
+	restore := func() {
+		s.state.Widgets = oldWidgets
+		s.state.Prefs = oldPrefs
+		s.state.MobilePrefs = oldMobile
+		s.state.UserPrefs = oldUserPrefs
+		s.state.UserMobilePrefs = oldUserMobile
+	}
+
 	s.state.Widgets = append(s.state.Widgets, w)
-	// Yeni widget her iki cihaz profilinde de görünür olsun; eski gizleme kaydı varsa temizle.
+	// Yeni widget sahip kullanıcının her iki cihaz profilinde de görünür olsun;
+	// eski gizleme kaydı varsa temizle.
 	key := "cw:" + w.ID
-	s.state.Prefs.HiddenWidgets = removeString(s.state.Prefs.HiddenWidgets, key)
-	if s.state.MobilePrefs != nil {
-		s.state.MobilePrefs.HiddenWidgets = removeString(s.state.MobilePrefs.HiddenWidgets, key)
+	isAdminOwner := w.Owner == "" || (s.state.Admin != nil && strings.EqualFold(s.state.Admin.Username, w.Owner))
+	prefsChanged := false
+	if isAdminOwner {
+		if next, changed := withoutString(s.state.Prefs.HiddenWidgets, key); changed {
+			s.state.Prefs.HiddenWidgets = next
+			prefsChanged = true
+		}
+		if s.state.MobilePrefs != nil {
+			if next, changed := withoutString(s.state.MobilePrefs.HiddenWidgets, key); changed {
+				cp := *s.state.MobilePrefs
+				cp.HiddenWidgets = next
+				s.state.MobilePrefs = &cp
+				prefsChanged = true
+			}
+		}
+	} else {
+		mKey := settingsKey(w.Owner)
+		if p, ok := s.state.UserPrefs[mKey]; ok {
+			if next, changed := withoutString(p.HiddenWidgets, key); changed {
+				p.HiddenWidgets = next
+				s.state.UserPrefs[mKey] = p
+				prefsChanged = true
+			}
+		}
+		if mp := s.state.UserMobilePrefs[mKey]; mp != nil {
+			if next, changed := withoutString(mp.HiddenWidgets, key); changed {
+				cp := *mp
+				cp.HiddenWidgets = next
+				s.state.UserMobilePrefs[mKey] = &cp
+				prefsChanged = true
+			}
+		}
 	}
 	if err := s.saveLocked(); err != nil {
+		restore()
 		return CustomWidgetInfo{}, err
 	}
-	if err := s.writeAdminSettings(); err != nil {
-		return CustomWidgetInfo{}, err
+	if prefsChanged {
+		var werr error
+		if isAdminOwner {
+			werr = s.writeAdminSettings()
+		} else if i := s.memberIndexLocked(w.Owner); i >= 0 {
+			werr = s.writeMemberSettings(s.state.Users[i].Username)
+		}
+		if werr != nil {
+			restore()
+			_ = s.saveLocked()
+			return CustomWidgetInfo{}, werr
+		}
 	}
 	return toWidgetInfo(w), nil
 }
 
-func removeString(list []string, target string) []string {
-	out := list[:0]
+func withoutString(list []string, target string) ([]string, bool) {
+	found := false
+	for _, s := range list {
+		if s == target {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return list, false
+	}
+	out := make([]string, 0, len(list)-1)
 	for _, s := range list {
 		if s != target {
 			out = append(out, s)
 		}
 	}
-	return out
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, true
 }
 
 func (s *Store) DeleteWidget(id string) error {
 	id = strings.ToLower(strings.TrimSpace(id))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	kept := s.state.Widgets[:0]
+	oldWidgets := cloneWidgetsForProfile(s.state.Widgets)
+	oldPrefs := s.state.Prefs
+	oldMobile := clonePrefsPtr(s.state.MobilePrefs)
+	oldUserPrefs := clonePrefsMap(s.state.UserPrefs)
+	oldUserMobile := cloneMobilePrefsMap(s.state.UserMobilePrefs)
+	restore := func() {
+		s.state.Widgets = oldWidgets
+		s.state.Prefs = oldPrefs
+		s.state.MobilePrefs = oldMobile
+		s.state.UserPrefs = oldUserPrefs
+		s.state.UserMobilePrefs = oldUserMobile
+	}
+
+	kept := make([]CustomWidget, 0, len(s.state.Widgets))
 	for _, w := range s.state.Widgets {
 		if w.ID != id {
 			kept = append(kept, w)
@@ -2244,12 +2435,62 @@ func (s *Store) DeleteWidget(id string) error {
 	}
 	s.state.Widgets = kept
 	key := "cw:" + id
-	s.state.Prefs.HiddenWidgets = removeString(s.state.Prefs.HiddenWidgets, key)
+	adminChanged := false
+	if next, changed := withoutString(s.state.Prefs.HiddenWidgets, key); changed {
+		s.state.Prefs.HiddenWidgets = next
+		adminChanged = true
+	}
 	if s.state.MobilePrefs != nil {
-		s.state.MobilePrefs.HiddenWidgets = removeString(s.state.MobilePrefs.HiddenWidgets, key)
+		if next, changed := withoutString(s.state.MobilePrefs.HiddenWidgets, key); changed {
+			cp := *s.state.MobilePrefs
+			cp.HiddenWidgets = next
+			s.state.MobilePrefs = &cp
+			adminChanged = true
+		}
+	}
+	changedMemberKeys := map[string]bool{}
+	for mKey, p := range s.state.UserPrefs {
+		if next, changed := withoutString(p.HiddenWidgets, key); changed {
+			p.HiddenWidgets = next
+			s.state.UserPrefs[mKey] = p
+			changedMemberKeys[mKey] = true
+		}
+	}
+	for mKey, mp := range s.state.UserMobilePrefs {
+		if mp == nil {
+			continue
+		}
+		if next, changed := withoutString(mp.HiddenWidgets, key); changed {
+			cp := *mp
+			cp.HiddenWidgets = next
+			s.state.UserMobilePrefs[mKey] = &cp
+			changedMemberKeys[mKey] = true
+		}
 	}
 	if err := s.saveLocked(); err != nil {
+		restore()
 		return err
 	}
-	return s.writeAdminSettings()
+	if adminChanged {
+		if err := s.writeAdminSettings(); err != nil {
+			restore()
+			_ = s.saveLocked()
+			return err
+		}
+	}
+	if len(changedMemberKeys) > 0 {
+		for _, u := range s.state.Users {
+			if changedMemberKeys[settingsKey(u.Username)] {
+				if err := s.writeMemberSettings(u.Username); err != nil {
+					restore()
+					_ = s.saveLocked()
+					if adminChanged {
+						_ = s.writeAdminSettings()
+					}
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

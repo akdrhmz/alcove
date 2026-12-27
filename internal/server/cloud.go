@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akdrhmz/alcove/internal/cloud"
 	"github.com/akdrhmz/alcove/internal/files"
@@ -74,157 +75,6 @@ func (s *Server) handleFilesPlaces(w http.ResponseWriter, _ *http.Request, sess 
 	})
 }
 
-func (s *Server) handleFilesCopy(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	var body struct {
-		Paths    []string `json:"paths"`
-		Dest     string   `json:"dest"`
-		Mount    string   `json:"mount"`
-		SrcMount string   `json:"src_mount"`
-		DstMount string   `json:"dst_mount"`
-	}
-	if err := decodeJSON(w, r, &body, 64<<10); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if len(body.Paths) == 0 {
-		writeErr(w, http.StatusBadRequest, "kopyalamak için en az bir öğe seçin")
-		return
-	}
-	if len(body.Paths) > maxBulkFileItems {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("tek seferde en fazla %d öğe kopyalanabilir", maxBulkFileItems))
-		return
-	}
-	srcMount := strings.TrimSpace(body.SrcMount)
-	if srcMount == "" {
-		srcMount = strings.TrimSpace(body.Mount)
-	}
-	dstMount := strings.TrimSpace(body.DstMount)
-	if dstMount == "" {
-		dstMount = strings.TrimSpace(body.Mount)
-	}
-	srcFM, ok := s.resolveFilesManager(w, srcMount)
-	if !ok {
-		return
-	}
-	dstFM, ok := s.resolveWritableFilesManager(w, r, sess, dstMount)
-	if !ok {
-		return
-	}
-	for _, p := range body.Paths {
-		if !s.requireFilePath(w, sess, srcMount, p) {
-			return
-		}
-		if !s.requireFileTree(w, sess, p) {
-			return
-		}
-		dstPath := joinFilePath(body.Dest, path.Base(strings.ReplaceAll(p, "\\", "/")))
-		if !s.requireFilePath(w, sess, dstMount, dstPath) {
-			return
-		}
-		if !systemPathsWritable(w, dstFM, dstPath) {
-			return
-		}
-	}
-	sameMount := srcFM.Root() == dstFM.Root()
-	jobID := s.jobs.Start("file-copy", fmt.Sprintf("%d öğe kopyalanıyor", len(body.Paths)), body.Dest)
-	copied := make([]files.Entry, 0, len(body.Paths))
-	for _, p := range body.Paths {
-		var entry files.Entry
-		var err error
-		if sameMount {
-			entry, err = srcFM.Copy(p, body.Dest)
-		} else {
-			entry, err = srcFM.CopyTo(p, dstFM, body.Dest)
-		}
-		if err != nil {
-			s.jobs.Finish(jobID, "", err)
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		copied = append(copied, entry)
-	}
-	s.jobs.Finish(jobID, fmt.Sprintf("%d öğe kopyalandı", len(copied)), nil)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": copied})
-}
-
-func (s *Server) handleFilesMove(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	var body struct {
-		Paths    []string `json:"paths"`
-		Dest     string   `json:"dest"`
-		Mount    string   `json:"mount"`
-		SrcMount string   `json:"src_mount"`
-		DstMount string   `json:"dst_mount"`
-	}
-	if err := decodeJSON(w, r, &body, 64<<10); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if len(body.Paths) == 0 {
-		writeErr(w, http.StatusBadRequest, "taşımak için en az bir öğe seçin")
-		return
-	}
-	if len(body.Paths) > maxBulkFileItems {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("tek seferde en fazla %d öğe taşınabilir", maxBulkFileItems))
-		return
-	}
-	srcMount := strings.TrimSpace(body.SrcMount)
-	if srcMount == "" {
-		srcMount = strings.TrimSpace(body.Mount)
-	}
-	dstMount := strings.TrimSpace(body.DstMount)
-	if dstMount == "" {
-		dstMount = strings.TrimSpace(body.Mount)
-	}
-	srcFM, ok := s.resolveWritableFilesManager(w, r, sess, srcMount)
-	if !ok {
-		return
-	}
-	dstFM, ok := s.resolveWritableFilesManager(w, r, sess, dstMount)
-	if !ok {
-		return
-	}
-	for _, p := range body.Paths {
-		if !s.requireFilePath(w, sess, srcMount, p) {
-			return
-		}
-		if !s.requireFileTree(w, sess, p) {
-			return
-		}
-		dstPath := joinFilePath(body.Dest, path.Base(strings.ReplaceAll(p, "\\", "/")))
-		if !s.requireFilePath(w, sess, dstMount, dstPath) {
-			return
-		}
-	}
-	if !systemPathsWritable(w, srcFM, body.Paths...) {
-		return
-	}
-	for _, p := range body.Paths {
-		if !systemPathsWritable(w, dstFM, joinFilePath(body.Dest, path.Base(strings.ReplaceAll(p, "\\", "/")))) {
-			return
-		}
-	}
-	sameMount := srcFM.Root() == dstFM.Root()
-	jobID := s.jobs.Start("file-move", fmt.Sprintf("%d öğe taşınıyor", len(body.Paths)), body.Dest)
-	moved := make([]files.Entry, 0, len(body.Paths))
-	for _, p := range body.Paths {
-		var entry files.Entry
-		var err error
-		if sameMount {
-			entry, err = srcFM.Move(p, body.Dest)
-		} else {
-			entry, err = srcFM.MoveTo(p, dstFM, body.Dest)
-		}
-		if err != nil {
-			s.jobs.Finish(jobID, "", err)
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		moved = append(moved, entry)
-	}
-	s.jobs.Finish(jobID, fmt.Sprintf("%d öğe taşındı", len(moved)), nil)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": moved})
-}
-
 func (s *Server) handleFilesExtract(w http.ResponseWriter, r *http.Request, sess store.Session) {
 	var body struct {
 		Path  string `json:"path"`
@@ -271,7 +121,9 @@ func (s *Server) handleCloudStatus(w http.ResponseWriter, _ *http.Request, _ sto
 
 func (s *Server) handleCloudInstallRclone(w http.ResponseWriter, r *http.Request, _ store.Session) {
 	jobID := s.jobs.Start("cloud-install", "rclone kuruluyor", "rclone")
-	st, err := s.cloud.InstallRclone(r.Context())
+	installCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	defer cancel()
+	st, err := s.cloud.InstallRclone(installCtx)
 	if err != nil {
 		s.jobs.Finish(jobID, "", err)
 		writeErr(w, http.StatusBadGateway, err.Error())
@@ -372,26 +224,35 @@ func (s *Server) handleCloudUpdateRemote(w http.ResponseWriter, r *http.Request,
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	renamed := false
-	if strings.TrimSpace(req.RenameTo) != "" {
-		remote, err := s.cloud.RenameRemote(r.Context(), name, req.RenameTo)
+	renameTo := strings.TrimSpace(req.RenameTo)
+	req.RenameTo = ""
+	if renameTo != "" && !cloud.ValidRemoteName(renameTo) {
+		writeErr(w, http.StatusBadRequest, "geçersiz yeni bağlantı adı (2-32 karakter: harf, rakam, - ve _)")
+		return
+	}
+	hasFields := req.Type != "" || req.URL != "" || req.Vendor != "" || req.Host != "" || req.Port != "" || req.User != "" || req.Pass != "" || req.AccessKey != "" || req.SecretKey != "" || req.Endpoint != "" || req.Region != "" || req.Token != "" || req.ClientID != "" || req.ClientSecret != ""
+	if !hasFields && renameTo != "" {
+		remote, err := s.cloud.RenameRemote(r.Context(), name, renameTo)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		name = remote.Name
-		renamed = true
-		req.RenameTo = ""
-	}
-	hasFields := req.Type != "" || req.URL != "" || req.Vendor != "" || req.Host != "" || req.Port != "" || req.User != "" || req.Pass != "" || req.AccessKey != "" || req.SecretKey != "" || req.Endpoint != "" || req.Region != "" || req.Token != "" || req.ClientID != "" || req.ClientSecret != ""
-	if !hasFields && renamed {
-		writeJSON(w, http.StatusOK, cloud.Remote{Name: name, Source: "alcove"})
+		writeJSON(w, http.StatusOK, remote)
 		return
 	}
 	remote, err := s.cloud.UpdateRemote(r.Context(), name, req)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if renameTo != "" {
+		renamed, err := s.cloud.RenameRemote(r.Context(), name, renameTo)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		renamed.Type = remote.Type
+		remote = renamed
 	}
 	writeJSON(w, http.StatusOK, remote)
 }
@@ -455,6 +316,15 @@ func (s *Server) handleCloudDownload(w http.ResponseWriter, r *http.Request, _ s
 		}
 		return
 	}
+	var maxLimit int64
+	if mv := strings.TrimSpace(r.URL.Query().Get("max")); mv != "" {
+		limit, perr := strconv.ParseInt(mv, 10, 64)
+		if perr != nil || limit <= 0 || limit > 4<<20 {
+			writeErr(w, http.StatusBadRequest, "geçersiz önizleme sınırı")
+			return
+		}
+		maxLimit = limit
+	}
 	entry, err := s.cloud.Stat(r.Context(), remote, cleanPath)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -477,15 +347,10 @@ func (s *Server) handleCloudDownload(w http.ResponseWriter, r *http.Request, _ s
 	w.Header().Set("Cache-Control", "no-store")
 	// Preview requests may cap how much is streamed (max= bytes, <= 4 MiB) so
 	// a huge remote text file cannot be buffered in a browser or here.
-	if mv := strings.TrimSpace(r.URL.Query().Get("max")); mv != "" {
-		limit, perr := strconv.ParseInt(mv, 10, 64)
-		if perr != nil || limit <= 0 || limit > 4<<20 {
-			writeErr(w, http.StatusBadRequest, "geçersiz önizleme sınırı")
-			return
-		}
+	if maxLimit > 0 {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		lw := &cloudLimitWriter{w: w, remaining: limit, onLimit: cancel}
+		lw := &cloudLimitWriter{w: w, remaining: maxLimit, onLimit: cancel}
 		if err := s.cloud.StreamFile(ctx, lw, remote, cleanPath); err != nil && !errors.Is(err, errCloudPreviewLimit) {
 			// The request may have been cancelled by the limit; only abort on
 			// real failures that happened before any limit was hit.
@@ -552,38 +417,41 @@ func (s *Server) handleCloudUpload(w http.ResponseWriter, r *http.Request, _ sto
 		defer r.MultipartForm.RemoveAll()
 	}
 	// Check all names before uploading anything so a conflict never leaves a partial upload.
+	var parts []uploadPart
 	var names []string
 	counts := map[string]int{}
 	for _, fhs := range r.MultipartForm.File {
 		for _, fh := range fhs {
 			base := path.Base(strings.ReplaceAll(strings.TrimSpace(fh.Filename), "\\", "/"))
-			if base == "" || base == "." || base == ".." {
+			if base == "" || base == "." || base == ".." || base == "/" {
 				continue
+			}
+			if _, jerr := joinCloudPath(cleanDir, base); jerr != nil {
+				writeErr(w, http.StatusBadRequest, jerr.Error())
+				return
 			}
 			if counts[base] == 0 {
 				names = append(names, base)
 			}
 			counts[base]++
+			parts = append(parts, uploadPart{fh: fh, base: base})
+		}
+	}
+	remoteExists := map[string]bool{}
+	if mode != "overwrite" && len(parts) > 0 {
+		entries, lerr := s.cloud.List(r.Context(), remote, cleanDir)
+		if lerr != nil {
+			writeErr(w, http.StatusBadRequest, lerr.Error())
+			return
+		}
+		for _, e := range entries {
+			remoteExists[e.Name] = true
 		}
 	}
 	if mode == "" {
 		conflicts := []string{}
 		for _, base := range names {
-			if counts[base] > 1 {
-				conflicts = append(conflicts, base)
-				continue
-			}
-			target, jerr := joinCloudPath(cleanDir, base)
-			if jerr != nil {
-				writeErr(w, http.StatusBadRequest, jerr.Error())
-				return
-			}
-			exists, xerr := s.cloud.Exists(r.Context(), remote, target)
-			if xerr != nil {
-				writeErr(w, http.StatusBadRequest, xerr.Error())
-				return
-			}
-			if exists {
+			if counts[base] > 1 || remoteExists[base] {
 				conflicts = append(conflicts, base)
 			}
 		}
@@ -598,80 +466,54 @@ func (s *Server) handleCloudUpload(w http.ResponseWriter, r *http.Request, _ sto
 	uploaded := []string{}
 	skipped := []string{}
 	used := map[string]bool{}
-	for _, fhs := range r.MultipartForm.File {
-		for _, fh := range fhs {
-			base := path.Base(strings.ReplaceAll(strings.TrimSpace(fh.Filename), "\\", "/"))
-			if base == "" || base == "." || base == ".." {
-				continue
-			}
-			if mode != "overwrite" {
-				target, jerr := joinCloudPath(cleanDir, base)
-				if jerr != nil {
-					writeErr(w, http.StatusBadRequest, jerr.Error())
-					return
-				}
-				exists := counts[base] > 1 || used[base]
-				if !exists {
-					var xerr error
-					exists, xerr = s.cloud.Exists(r.Context(), remote, target)
-					if xerr != nil {
-						writeErr(w, http.StatusBadRequest, xerr.Error())
-						return
+	for _, p := range parts {
+		base := p.base
+		if mode != "overwrite" {
+			exists := remoteExists[base] || used[base]
+			if exists {
+				if mode == "skip" {
+					if !containsString(skipped, base) {
+						skipped = append(skipped, base)
 					}
+					continue
 				}
-				if exists {
-					if mode == "skip" {
-						if !containsString(skipped, base) {
-							skipped = append(skipped, base)
+				if mode == "rename" {
+					ext := path.Ext(base)
+					stem := strings.TrimSuffix(base, ext)
+					found := ""
+					for i := 1; i < 1000; i++ {
+						cand := fmt.Sprintf("%s (%d)%s", stem, i, ext)
+						if used[cand] || remoteExists[cand] {
+							continue
 						}
-						continue
-					}
-					if mode == "rename" {
-						ext := path.Ext(base)
-						stem := strings.TrimSuffix(base, ext)
-						found := ""
-						for i := 1; i < 1000; i++ {
-							cand := fmt.Sprintf("%s (%d)%s", stem, i, ext)
-							if used[cand] {
-								continue
-							}
-							candTarget, cerr := joinCloudPath(cleanDir, cand)
-							if cerr != nil {
-								writeErr(w, http.StatusBadRequest, cerr.Error())
-								return
-							}
-							candExists, cerr := s.cloud.Exists(r.Context(), remote, candTarget)
-							if cerr != nil {
-								writeErr(w, http.StatusBadRequest, cerr.Error())
-								return
-							}
-							if !candExists {
-								found = cand
-								break
-							}
-						}
-						if found == "" {
-							writeErr(w, http.StatusBadRequest, "uygun dosya adı bulunamadı")
+						if _, cerr := joinCloudPath(cleanDir, cand); cerr != nil {
+							writeErr(w, http.StatusBadRequest, cerr.Error())
 							return
 						}
-						base = found
+						found = cand
+						break
 					}
+					if found == "" {
+						writeErr(w, http.StatusBadRequest, "uygun dosya adı bulunamadı")
+						return
+					}
+					base = found
 				}
 			}
-			used[base] = true
-			part, err := fh.Open()
-			if err != nil {
-				writeErr(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			err = s.cloud.UploadFile(r.Context(), remote, cleanDir, base, part)
-			_ = part.Close()
-			if err != nil {
-				writeErr(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			uploaded = append(uploaded, base)
 		}
+		used[base] = true
+		part, err := p.fh.Open()
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		err = s.cloud.UploadFile(r.Context(), remote, cleanDir, base, part)
+		_ = part.Close()
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		uploaded = append(uploaded, base)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": uploaded, "skipped": skipped})
 }
@@ -916,9 +758,11 @@ func (s *Server) handleCloudTransfer(w http.ResponseWriter, r *http.Request, ses
 
 	title := fmt.Sprintf("Bulut aktarımı (%s, %d öğe)", mode, len(pairs))
 	jobID := s.jobs.Start("cloud-transfer", title, dstRemote)
+	transferCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
+	defer cancel()
 	var outBuf strings.Builder
 	for _, pair := range pairs {
-		out, terr := s.cloud.Transfer(r.Context(), mode, pair.src, pair.dst)
+		out, terr := s.cloud.Transfer(transferCtx, mode, pair.src, pair.dst)
 		if out != "" {
 			if outBuf.Len() > 0 {
 				outBuf.WriteByte('\n')

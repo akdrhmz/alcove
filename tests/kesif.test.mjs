@@ -1,7 +1,7 @@
 // node --test tests/kesif.test.mjs (Node 22.7+)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectionMeta, collectionsFor, guides, storeMatcher, storeCandidates, groupApps, newestIndex } from '../cmd/alcove/web/discovery.js';
+import { collectionMeta, collectionsFor, storeMatcher, storeCandidates, groupApps, newestIndex } from '../cmd/alcove/web/discovery.js';
 
 test('tek kart, kaynak kimlikleri, farklı sürüm kanalları', () => {
   const rows = [{id:'jellyfin'}, {id:'Jellyfin', source:'casaos'}, {id:'jellyfin', source:'umbrel'},
@@ -26,6 +26,15 @@ test('ihtiyaç, Türkçe karakter, ürün ve imaj araması', () => {
     const ids = find(q);
     assert.ok(ids.includes('immich') && ids.includes('nextcloud'));
   }
+  const curatedPhotos = [
+    {id:'immich', category:'media', tagline_tr:'Kişisel fotoğraf ve video arşivi'},
+    {id:'nextcloud', category:'storage', desc_en:'Full-featured personal cloud drive, photos, contacts and calendar server.'},
+    {id:'navidrome', category:'media', tagline_tr:'Modern kişisel müzik akış sunucusu'},
+  ];
+  assert.deepEqual(
+    curatedPhotos.filter(storeMatcher('Fotoğraflarımı saklamak istiyorum')).map(a => a.id),
+    ['immich', 'nextcloud'],
+  );
   assert.ok(find('Film izlemek istiyorum').includes('jellyfin'));
   assert.ok(find('ŞİFRE').includes('vaultwarden'));
   assert.ok(storeMatcher('nginx:alpine')({id:'custom', image:'nginx:alpine'}));

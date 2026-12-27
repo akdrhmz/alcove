@@ -1,9 +1,9 @@
-import { api, closeModal, confirmDialog, loadCoreData, loadImageUpdates, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg217";
-import { openCtxMenu, openWin, toggleDesktopEdit } from "./desktop.js?v=pkg217";
-import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg217";
-import { appURL, esc, fmtBytes, fmtDate, fmtUptime, isSecretKey, meterCls, state, svgSparkline, t, uiLocale } from "./state.js?v=pkg217";
-import { studioStacks } from "./stack-view.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, confirmDialog, copyText, loadCoreData, loadImageUpdates, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg220";
+import { openCtxMenu, openWin, toggleDesktopEdit } from "./desktop.js?v=pkg220";
+import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg220";
+import { appURL, esc, fmtBytes, fmtDate, fmtUptime, isSecretKey, meterCls, safeHttpURL, state, svgSparkline, t, uiLocale } from "./state.js?v=pkg220";
+import { studioStacks } from "./stack-view.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 async function loadResources() {
   const [im, vo, ne] = await Promise.allSettled([api('/api/images'), api('/api/volumes'), api('/api/networks')]);
@@ -67,7 +67,7 @@ function localizeDockerStatus(c) {
 function containerAppURL(c) {
   if (!c || c.state !== 'running') return '';
   const ov = (state.prefs.app_overrides || {})[`docker:${c.name}`] || {};
-  return ov.url || c.proxy_url || (c.web_port > 0 ? appURL(c.web_port, c) : '');
+  return safeHttpURL(ov.url) || safeHttpURL(c.proxy_url) || (c.web_port > 0 ? appURL(c.web_port, c) : '');
 }
 
 function dockerQuickMatches(q) {
@@ -535,7 +535,7 @@ async function openLogsModal(id, name) {
   document.getElementById('log-tail').addEventListener('change', (e) => { tail = Number(e.target.value); fetchLogs(); });
   document.getElementById('log-ts').addEventListener('change', (e) => { timestamps = e.target.checked; fetchLogs(); });
   document.getElementById('log-follow').addEventListener('change', (e) => { follow = e.target.checked; });
-  document.getElementById('log-copy').addEventListener('click', () => { navigator.clipboard?.writeText(pre.textContent); toast(t('copied')); });
+  document.getElementById('log-copy').addEventListener('click', () => { copyText(pre.textContent, t('copied')); });
   document.getElementById('log-dl').addEventListener('click', () => {
     const blob = new Blob([pre.textContent], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${name}.log`; a.click();
@@ -784,7 +784,7 @@ function bindDockerEvents() {
     const inp = document.getElementById('res-search'); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
   });
   document.querySelectorAll('[data-quick-open]').forEach((b) => b.addEventListener('click', () => {
-    const url = b.dataset.quickOpen; if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    const url = safeHttpURL(b.dataset.quickOpen); if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }));
   searchInp?.addEventListener('keydown', (e) => {
     const items = [...document.querySelectorAll('.docker-quick-item')];
@@ -798,8 +798,11 @@ function bindDockerEvents() {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const pick = items[active >= 0 ? active : 0];
-      if (pick?.dataset.quickOpen) window.open(pick.dataset.quickOpen, '_blank', 'noopener,noreferrer');
+      const url = safeHttpURL(pick?.dataset.quickOpen);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
     } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
       state.containerSearch = ''; render(); document.getElementById('c-search')?.focus();
     }
   });

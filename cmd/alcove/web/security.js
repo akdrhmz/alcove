@@ -1,6 +1,6 @@
-import { api, render, toast } from "./app.js?v=pkg217";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, render, toast } from "./app.js?v=pkg220";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 const SEV = {
   CRITICAL: { label: 'Kritik', cls: 'crit' },
@@ -194,11 +194,6 @@ function renderOverview(report) {
   if (host.reboot_required) {
     actions.push(`<button type="button" class="sec-action" data-sec-tab="system">${icon('power', 16)}<span><strong>Yeniden başlatma bekliyor</strong><small>Çekirdek veya sistem paketleri güncellendi</small></span>${icon('chevronRight', 14)}</button>`);
   }
-  const hostCounts = report.host_counts || {};
-  const imgCounts = (report.images || []).reduce((a, im) => {
-    a.total += Number(im.total) || 0;
-    return a;
-  }, { total: 0 });
 
   return `
     <div class="sec-overview-grid">
@@ -728,7 +723,7 @@ async function startSecurityScan() {
     render();
     scheduleSecPoll(600);
   } catch (err) {
-    toast(`Tarama başlatılamadı: ${err.message || 'bilinmeyen hata'}`);
+    toast(`Tarama başlatılamadı: ${err.message || 'bilinmeyen hata'}`, 'err');
   }
 }
 

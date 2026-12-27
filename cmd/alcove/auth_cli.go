@@ -41,6 +41,10 @@ func runAuthCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "veri dizini bulunamadı; ALCOVE_DATA_DIR ayarla veya --data-dir ver")
 		return 1
 	}
+	if info, err := os.Stat(filepath.Join(dir, "state.json")); err != nil || info.IsDir() {
+		fmt.Fprintf(os.Stderr, "veri dizininde state.json bulunamadı (%s)\n", dir)
+		return 1
+	}
 	unlock, err := store.AcquireDataLock(dir)
 	if err != nil {
 		if errors.Is(err, store.ErrDataLocked) {

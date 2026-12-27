@@ -28,6 +28,10 @@ func (s *Server) systemAdminPassword(w http.ResponseWriter, r *http.Request) (st
 }
 
 func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request, _ store.Session) {
+	if s.cfg.DemoMode {
+		writeErr(w, http.StatusForbidden, "demo modunda sistem güncellemesi kapalı")
+		return
+	}
 	pw, ok := s.systemAdminPassword(w, r)
 	if !ok {
 		return
@@ -37,8 +41,22 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request, _ s
 		writeErr(w, http.StatusTooManyRequests, "çok fazla başarısız parola denemesi — birkaç dakika bekleyin")
 		return
 	}
+	s.sysUpgradeMu.Lock()
+	if s.sysUpgrading {
+		s.sysUpgradeMu.Unlock()
+		writeErr(w, http.StatusConflict, "sistem güncellemesi zaten çalışıyor")
+		return
+	}
+	s.sysUpgrading = true
+	s.sysUpgradeMu.Unlock()
+	defer func() {
+		s.sysUpgradeMu.Lock()
+		s.sysUpgrading = false
+		s.sysUpgradeMu.Unlock()
+	}()
+
 	jobID := s.jobs.Start("system-upgrade", "Sunucu paketleri güncelleniyor", "system")
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 6*time.Minute)
 	defer cancel()
 	out, err := system.UpgradePackages(ctx, pw)
 	s.jobs.Finish(jobID, out, err)
@@ -57,6 +75,10 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request, _ s
 }
 
 func (s *Server) handleSystemReboot(w http.ResponseWriter, r *http.Request, _ store.Session) {
+	if s.cfg.DemoMode {
+		writeErr(w, http.StatusForbidden, "demo modunda yeniden başlatma kapalı")
+		return
+	}
 	pw, ok := s.systemAdminPassword(w, r)
 	if !ok {
 		return

@@ -65,7 +65,7 @@ func applyDataDir(compose, raw string) string {
 type AppTemplate struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
-	Category    string `json:"category"` // network | media | productivity | monitoring | storage | smarthome | tools
+	Category    string `json:"category"` // network | media | photos | security | ai | productivity | monitoring | storage | smarthome | tools
 	TaglineTR   string `json:"tagline_tr"`
 	TaglineEN   string `json:"tagline_en"`
 	DescTR      string `json:"desc_tr"`
@@ -161,7 +161,7 @@ volumes:
 `,
 		},
 		{
-			ID: "vaultwarden", Name: "Vaultwarden", Category: "productivity",
+			ID: "vaultwarden", Name: "Vaultwarden", Category: "security",
 			TaglineTR: "Hafif, Bitwarden uyumlu kişisel parola kasası",
 			TaglineEN: "Lightweight Bitwarden-compatible password vault",
 			DescTR:    "Tüm resmi Bitwarden tarayıcı ve mobil uygulamalarıyla çalışan ultra-hafif şifre yöneticisi.",
@@ -434,7 +434,7 @@ volumes:
 `,
 		},
 		{
-			ID: "immich", Name: "Immich", Category: "media",
+			ID: "immich", Name: "Immich", Category: "photos",
 			TaglineTR: "Kişisel fotoğraf ve video arşivi",
 			TaglineEN: "Self-hosted photo and video library",
 			DescTR:    "Telefon yedekleme, albümler ve harita görünümü. Bu şablon yeni kurulum içindir. Yüz ve nesne arama için ek makine öğrenimi servisi gerekir.",
@@ -537,7 +537,7 @@ volumes:
 `,
 		},
 		{
-			ID: "open-webui", Name: "Open WebUI", Category: "productivity",
+			ID: "open-webui", Name: "Open WebUI", Category: "ai",
 			TaglineTR: "Ollama ve OpenAI uyumlu yapay zekâ sohbet arayüzü",
 			TaglineEN: "Self-hosted AI chat interface for Ollama & OpenAI APIs",
 			DescTR:    "Yerel Ollama modelleri veya harici API anahtarlarıyla çalışan modern ChatGPT benzeri panel.",

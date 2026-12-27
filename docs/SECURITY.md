@@ -14,7 +14,7 @@ Güvenlik açığı ya da şüpheli davranış: depoda **özel güvenlik raporu*
 - **Paylaşımlar**: kısa link isteğe bağlı parola/süre/indirme sınırı; bulut klasör listeleri önbellekli ve istek başına tek rekursif listeleme. Alt dosya istekleri sembolik bağlantı kaçışına karşı çözümlenmiş yolun paylaşım içinde kalmasını doğrular.
 - **İndirmeler**: Alcove/rclone/Trivy ikilileri SHA-256 doğrulanmadan kurulmaz; uyuşmazlıkta kurulum iptal edilir.
 - **Trivy**: yalnız `ALCOVE_TRIVY_BIN`, PATH veya kök sahipli sistem yollarından çalıştırılır. Dosya köküne (`ALCOVE_FILES_ROOT`) üye yazabildiği için oradaki ikililer reddedilir.
-- **Konteyner imajı**: taban imajlar digest'li, apk paketleri sürüm çakışan, süreç `USER 10001` (kök değil). Compose yalnız `127.0.0.1:8080` bağlar, `no-new-privileges` açar.
+- **Konteyner imajı**: imaj tabanı digest sabitli, süreç `USER 10001` (kök değil). Compose yalnız `127.0.0.1:8080` bağlar, `no-new-privileges` açar.
 - **SSH terminali**: `StrictHostKeyChecking=yes`; anahtarlar `DATA_DIR/ssh_known_hosts` dosyasında tutulur. Bilinmeyen anahtar reddedilir; ilk bağlantıda anahtarı bu dosyaya elle ekleyin (`ssh-keyscan`).
 - **Disk yardımcısı**: `openat2` (`RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS`) ile hedef açılır; doğrulama-mount arasında sembolik bağlantı yarışı yoktur. sudoers kuralı yalnız bu yardımcı içindir.
 - **Katalog**: Alcove Apps kataloğu sabit bir git commit'ine pinlidir ve `index.json` SHA-256'sı ikiliye gömülüdür. Community şablonu şifreleri her kurulumda `crypto/rand` ile üretilir.

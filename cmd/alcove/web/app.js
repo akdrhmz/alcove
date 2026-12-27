@@ -1,23 +1,23 @@
-import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg217";
-import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg217";
-import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg217";
-import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg217";
-import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg217";
-import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg217";
-import { bindStoreEvents, storeBackOnce, versionObserver } from "./store.js?v=pkg217";
-import { bindSecurityEvents } from "./security.js?v=pkg217";
-import { bindUpdateCenterEvents, updateCenterCount } from "./updates.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
-import { initExtraI18n } from "./localize.js?v=pkg217";
+import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg220";
+import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg220";
+import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg220";
+import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg220";
+import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg220";
+import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg220";
+import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg220";
+import { bindSecurityEvents } from "./security.js?v=pkg220";
+import { bindUpdateCenterEvents, updateCenterCount } from "./updates.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
+import { initExtraI18n } from "./localize.js?v=pkg220";
 
 // NPM sends unauthenticated browser requests here with ?rd=<original URL>.
 // Only return to the current host or the configured parent cookie domain
 // (ALCOVE_COOKIE_DOMAIN) to prevent open redirects.
 function ssoReturnTarget() {
   const q = location.search || '';
-  const i = q.indexOf('rd=');
-  if (i < 0) return '';
-  let raw = q.slice(i + 3);
+  const m = /(?:^|[?&])rd=/.exec(q);
+  if (!m) return '';
+  let raw = q.slice(m.index + m[0].length);
   if (/^https?%3A/i.test(raw)) {
     try { raw = decodeURIComponent(raw); } catch { return ''; }
   }
@@ -40,7 +40,7 @@ function followSsoReturn() {
 }
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js?v=201', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {}), { once: true });
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js?v=220', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {}), { once: true });
 }
 
 let deferredInstallPrompt = null;
@@ -95,6 +95,30 @@ function toast(msg, kind = 'ok') {
   el.textContent = msg;
   $toastRoot.appendChild(el);
   setTimeout(() => el.remove(), 3600);
+}
+
+async function copyText(text, okMsg = t('copied'), errMsg = 'Kopyalanamadı') {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch {
+    if (errMsg) toast(errMsg, 'err');
+    return false;
+  }
 }
 
 const DEVICE_PROFILE = (() => {
@@ -501,7 +525,7 @@ function isBackGuardMobile() { return window.matchMedia('(max-width: 760px)').ma
 function hasBackOverlay() {
   return $modalRoot.children.length > 0 || !!document.getElementById('hc-dialog-root') ||
     !!document.getElementById('hc-ctx-menu') ||
-    state.ccOpen || state.appMenuOpen || state.accountOpen || state.notifOpen || state.jobsOpen || state.clockOpen;
+    state.ccOpen || state.appMenuOpen || state.notifOpen || state.jobsOpen || state.clockOpen;
 }
 
 function wantedBackPath() {
@@ -555,8 +579,8 @@ function closeBackOverlay() {
   if (document.getElementById('hc-ctx-menu')) { removeCtxMenu(true); return true; }
   if (hcDialogState) { finishHcDialog(hcDialogState.cancelValue ?? null, true); return true; }
   if ($modalRoot.children.length > 0) { closeModal(true); return true; }
-  if (state.ccOpen || state.appMenuOpen || state.accountOpen || state.notifOpen || state.jobsOpen || state.clockOpen) {
-    state.ccOpen = false; state.appMenuOpen = false; state.accountOpen = false; state.notifOpen = false; state.jobsOpen = false; state.clockOpen = false;
+  if (state.ccOpen || state.appMenuOpen || state.notifOpen || state.jobsOpen || state.clockOpen) {
+    state.ccOpen = false; state.appMenuOpen = false; state.notifOpen = false; state.jobsOpen = false; state.clockOpen = false;
     return true;
   }
   return false;
@@ -620,6 +644,8 @@ function render() {
   // Mobil Dosyalar çekmecesi body'ye taşınmış olabilir; kilit/çıkış dahil her yeniden çizimde temizle.
   document.querySelectorAll('body > #files-sidebar, body > #files-drawer-backdrop').forEach((el) => el.remove());
   versionObserver.disconnect();
+  descObserver.disconnect();
+  if (!isWinVisible('vnc')) document.documentElement.classList.remove('vnc-pseudo-active');
   document.documentElement.classList.toggle('window-open', !!(state.win && state.authenticated && !state.locked));
   $app.className = '';
   if (!state.authenticated) {
@@ -661,8 +687,6 @@ function render() {
     bindLockEvents();
     return;
   }
-  // A live PTY socket must not outlive its window.
-  if (runtime.termWS && state.win !== 'terminal' && state.splitWin !== 'terminal') disconnectTerminalWS();
   const h = state.system || {};
   const eng = state.engine || {};
   const clk = clockStrings();
@@ -1260,7 +1284,6 @@ function lockScreen(persist = true) {
   removeCtxMenu();
   state.ccOpen = false;
   state.appMenuOpen = false;
-  state.accountOpen = false;
   state.notifOpen = false;
   state.jobsOpen = false;
   state.clockOpen = false;
@@ -1392,7 +1415,7 @@ function bindPageEvents() {
     try { await api(`/api/bookmarks/${encodeURIComponent(b.dataset.delBm)}`, { method: 'DELETE' }); toast('Kısayol silindi'); await loadCoreData(); render(); }
     catch (err) { toast(err.message, 'err'); }
   }));
-  document.querySelectorAll('[data-copy-text]').forEach((b) => b.addEventListener('click', () => { navigator.clipboard?.writeText(b.dataset.copyText); toast(`Kopyalandı: ${b.dataset.copyText}`); }));
+  document.querySelectorAll('[data-copy-text]').forEach((b) => b.addEventListener('click', () => { copyText(b.dataset.copyText, `Kopyalandı: ${b.dataset.copyText}`); }));
   if (!state.win) bindDesktopEvents();
   if (isWinVisible("store") || isWinVisible("docker")) bindStackEvents();
   if (state.ccOpen || isWinVisible("settings")) bindAppearanceEvents();
@@ -1417,16 +1440,18 @@ document.addEventListener('focusin', dismissDockTools);
 
 window.matchMedia('(max-width: 760px)').addEventListener('change', ({ matches }) => {
   const more = document.getElementById('dock-more');
-  if (!more) return;
-  if (matches && document.activeElement.closest('#dock-tools')) more.focus();
-  if (!matches && document.activeElement === more) document.querySelector('#dock-tools button').focus();
-  more.ariaExpanded = 'false';
+  if (more) {
+    if (matches && document.activeElement?.closest?.('#dock-tools')) more.focus();
+    if (!matches && document.activeElement === more) document.querySelector('#dock-tools button')?.focus();
+    more.ariaExpanded = 'false';
+  }
   const dockPos = matches ? 'bottom' : state.prefs.dock_position;
   for (const el of [document.getElementById('dock-wrap'), document.getElementById('dock-hotzone')]) {
+    if (!el) continue;
     el.classList.remove('dock-pos-bottom', 'dock-pos-left', 'dock-pos-right', 'revealed');
     el.classList.add(`dock-pos-${dockPos}`);
   }
-  if (state.authenticated && state.win && isSplitMode()) {
+  if (state.authenticated && !state.locked) {
     render();
   }
   if (isWinVisible('terminal')) setTimeout(fitXterm, 180);
@@ -1548,9 +1573,9 @@ document.addEventListener('keydown', (e) => {
     // 2. Custom right-click context menu
     if (document.getElementById('hc-ctx-menu')) { e.preventDefault(); removeCtxMenu(); return; }
     // 3. Topbar popovers
-    if (state.ccOpen || state.appMenuOpen || state.accountOpen || state.notifOpen || state.jobsOpen || state.clockOpen) {
+    if (state.ccOpen || state.appMenuOpen || state.notifOpen || state.jobsOpen || state.clockOpen) {
       e.preventDefault();
-      state.ccOpen = false; state.appMenuOpen = false; state.accountOpen = false; state.notifOpen = false; state.jobsOpen = false; state.clockOpen = false;
+      state.ccOpen = false; state.appMenuOpen = false; state.notifOpen = false; state.jobsOpen = false; state.clockOpen = false;
       render();
       return;
     }
@@ -1695,4 +1720,4 @@ document.addEventListener('keydown', (e) => {
 initExtraI18n();
 boot();
 
-export { allJobs, api, bindJobsPopEvents, choiceDialog, closeModal, confirmDialog, dropLocalSession, loadCoreData, loadImageUpdates, lockScreen, logoutOnServer, pollJobsNow, promptDialog, releaseBackGuard, render, showModal, showRecoveryCodesModal, startFastJobPoll, syncBackGuard, toast, trimLocalJobs, updateJobsUI };
+export { allJobs, api, bindJobsPopEvents, choiceDialog, closeModal, confirmDialog, copyText, dropLocalSession, loadCoreData, loadImageUpdates, lockScreen, logoutOnServer, pollJobsNow, promptDialog, releaseBackGuard, render, showModal, showRecoveryCodesModal, startFastJobPoll, syncBackGuard, toast, trimLocalJobs, updateJobsUI };

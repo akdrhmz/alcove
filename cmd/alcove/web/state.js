@@ -1,4 +1,4 @@
-import { icon } from "/icons.js?v=pkg217";
+import { icon } from "/icons.js?v=pkg220";
 
 const loadedIconURLs = new Set();
 
@@ -259,7 +259,6 @@ const state = {
   username: '',
   displayName: '',
   avatar: '',
-  accountOpen: false,
   role: '', // 'admin' | 'member'
   isAdmin: false,
   mustChangePassword: false,
@@ -269,7 +268,7 @@ const state = {
   cookieDomain: '',
   version: '2.3.0',
   demo: false,
-  prefs: { theme: 'dark', accent: 'sky', locale: 'tr', wallpaper: 'aurora', wallpaper_url: '', glass_blur: 18, wallpaper_dim: 32, glass_opacity: 62, dock_compact: false, dock_position: 'bottom', dock_autohide: true, show_widgets: true, auto_lock_min: 0, term_font_size: 14, ui_font: 'system', public_url: '', widget_order: [], hidden_widgets: [], app_order: [], favorite_apps: [], hidden_apps: [], pinned_folders: [], hidden_places: [], places_order: [], hide_recent_files: false, desktop_icon_size: 'md', files_icon_size: 60, files_view: 'grid', hide_app_ports: false, app_overrides: {}, store_sources: [], store_custom_sources: [], dock_order: [], dock_hub: [] },
+  prefs: { theme: 'dark', accent: 'sky', locale: 'tr', wallpaper: 'aurora', wallpaper_url: '', glass_blur: 18, wallpaper_dim: 32, glass_opacity: 62, dock_compact: false, dock_position: 'bottom', dock_autohide: true, show_widgets: true, auto_lock_min: 0, term_font_size: 14, ui_font: 'system', public_url: '', widget_order: [], hidden_widgets: [], app_order: [], favorite_apps: [], hidden_apps: [], pinned_folders: [], hidden_places: [], places_order: [], hide_recent_files: false, desktop_icon_size: 'md', files_icon_size: 60, files_view: 'grid', files_double_click: false, window_open_mode: 'last', hide_app_ports: false, app_overrides: {}, openlist_collapsed: false, openlist_hidden: [], store_sources: [], store_custom_sources: [], dock_order: [], dock_hub: [] },
 
   // Active OS window: null (Desktop) | 'store' | 'files' | 'terminal' | 'vnc' | 'docker' | 'system' | 'settings'
   win: null,
@@ -401,6 +400,7 @@ const state = {
   cloudOpenlistLists: new Map(),
   fileClipboard: null, // { mode: 'copy'|'cut', sourceType: 'local'|'cloud', remote: '', items: [{ path, name, is_dir }] }
   filesSidebarOpen: false,
+  filesDrawerOpen: false,
   filesSidebarCollapsed: (() => {
     try {
       const raw = JSON.parse(localStorage.getItem('hc_files_sb_collapsed') || '{}');
@@ -489,7 +489,6 @@ function resetSessionData() {
   state.dockEditOpen = false;
   state.ccOpen = false;
   state.appMenuOpen = false;
-  state.accountOpen = false;
   state.notifOpen = false;
   state.jobsOpen = false;
   state.clockOpen = false;
@@ -560,11 +559,9 @@ function resetSessionData() {
   state.cloudRemotes = [];
   state.cloudOpenlistLists = new Map();
   state.cloudOAuthSessionId = null;
-  state.subPath = '';
-  state.remote = '';
-  state.remoteType = '';
   state.fileClipboard = null;
   state.filesSidebarOpen = false;
+  state.filesDrawerOpen = false;
   state.filesPath = '';
   state.filesListing = null;
   state.filesLoading = false;
@@ -818,6 +815,11 @@ function resolveDockLayout(prefs, isAdmin, isMobile) {
   return { bar, hub: [] };
 }
 
+function safeHttpURL(raw) {
+  const s = String(raw || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
 function dockMeta(id) {
   return DOCK_META[id] || null;
 }
@@ -835,4 +837,4 @@ const runtime = {
   novncHostEl: null,
 };
 
-export { $app, $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, THEME_PRESETS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, avatarPreset, clockStrings, dockAvailable, dockMeta, esc, failedIconURLs, fmtBytes, fmtDate, fmtRate, fmtUptime, isSecretKey, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resetSessionData, resolveDockLayout, runtime, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta };
+export { $app, $modalRoot, AVATAR_PRESETS, CUSTOM_WIDGET_ID_RE, DEFAULT_WIDGET_ORDER, DOCK_MOBILE_BAR_MAX, MAX_WIDGET_ORDER, SPLIT_APPS, THEME_PRESETS, WALLPAPERS, WIDGET_DETAIL_WIN, WIDGET_KINDS, appURL, avatarHTML, avatarPreset, clockStrings, dockAvailable, dockMeta, esc, failedIconURLs, fmtBytes, fmtDate, fmtRate, fmtUptime, isSecretKey, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, meterCls, normalizeDockIds, resetSessionData, resolveDockLayout, runtime, safeHttpURL, state, svgRing, svgSparkline, t, uiLocale, widgetKindMeta };

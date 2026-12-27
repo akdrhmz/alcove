@@ -90,11 +90,32 @@ func ReadFrame(r io.Reader, maxBytes uint64, maskedClient bool) (fin bool, opcod
 			return false, 0, nil, err
 		}
 	}
-	payload = make([]byte, length)
 	if length > 0 {
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return false, 0, nil, err
+		initCap := int(length)
+		if initCap > 4096 {
+			initCap = 4096
 		}
+		buf := make([]byte, 0, initCap)
+		lr := io.LimitReader(r, int64(length))
+		var chunk [4096]byte
+		for uint64(len(buf)) < length {
+			n, rerr := lr.Read(chunk[:])
+			if n > 0 {
+				buf = append(buf, chunk[:n]...)
+			}
+			if rerr != nil {
+				if errors.Is(rerr, io.EOF) {
+					break
+				}
+				return false, 0, nil, rerr
+			}
+		}
+		if uint64(len(buf)) != length {
+			return false, 0, nil, io.ErrUnexpectedEOF
+		}
+		payload = buf
+	} else {
+		payload = []byte{}
 	}
 	if masked {
 		for i := range payload {

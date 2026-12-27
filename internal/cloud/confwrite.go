@@ -22,10 +22,8 @@ var remoteOptionKeyRe = regexp.MustCompile(`^[a-z0-9_]+$`)
 // rcloneObscuredOptions lists option keys rclone expects to be obscured in its
 // config file (Pass/IsPassword options of the backends Alcove supports).
 var rcloneObscuredOptions = map[string]bool{
-	"pass":              true,
-	"secret_access_key": true,
-	"client_secret":     true,
-	"key_file_pass":     true,
+	"pass":          true,
+	"key_file_pass": true,
 }
 
 func rcloneObscure(ctx context.Context, bin, value string) (string, error) {
@@ -79,7 +77,10 @@ func updateRemoteSection(ctx context.Context, bin, cfgPath, name string, pairs [
 		rendered = append(rendered, [2]string{key, val})
 	}
 
-	existing, _ := os.ReadFile(cfgPath)
+	existing, err := os.ReadFile(cfgPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	lines := strings.Split(strings.TrimRight(string(existing), "\n"), "\n")
 	if len(lines) == 1 && lines[0] == "" {
 		lines = nil
@@ -184,13 +185,10 @@ func updateRemoteSection(ctx context.Context, bin, cfgPath, name string, pairs [
 		return err
 	}
 	if err := os.Rename(tmpName, cfgPath); err != nil {
-		// Fallback for filesystems where rename across the same dir fails due to
-		// ownership/permissions: write in place with 0600.
-		if werr := os.WriteFile(cfgPath, []byte(data), 0o600); werr != nil {
-			return werr
-		}
+		// Never truncate an existing config when atomic replacement is refused
+		// (for example, a bind mount of the config file rather than its directory).
+		return fmt.Errorf("rclone yapılandırması atomik olarak değiştirilemedi: %w", err)
 	}
-	_ = os.Chmod(cfgPath, 0o600)
 	return nil
 }
 

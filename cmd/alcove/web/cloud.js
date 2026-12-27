@@ -1,9 +1,10 @@
-import { api, closeModal, confirmDialog, promptDialog, render, showModal, toast } from "./app.js?v=pkg217";
-import { loadCloudFiles, loadFiles, loadFilesMeta } from "./files.js?v=pkg217";
-import { persistPrefs } from "./settings.js?v=pkg217";
-import { esc, state } from "./state.js?v=pkg217";
-import { openInstallModal } from "./store.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, confirmDialog, copyText, promptDialog, render, showModal, toast } from "./app.js?v=pkg220";
+import { openWin } from "./desktop.js?v=pkg220";
+import { loadCloudFiles, loadFiles, loadFilesMeta } from "./files.js?v=pkg220";
+import { persistPrefs } from "./settings.js?v=pkg220";
+import { esc, state } from "./state.js?v=pkg220";
+import { openInstallModal } from "./store.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 function openAddCloudModal(initialType = 'openlist') {
   const OAUTH_PROVIDERS = new Set(['drive', 'onedrive', 'dropbox', 'yandex', 'pcloud']);
@@ -253,15 +254,14 @@ function openAddCloudModal(initialType = 'openlist') {
         openInstallModal(ol);
       } else {
         closeModal();
-        openWindow('store');
+        openWin('store');
         toast('Mağazada OpenList uygulamasını arayın', 'info');
       }
     });
 
     document.getElementById('btn-cl-copy-cmd')?.addEventListener('click', () => {
       const cmd = document.getElementById('cl-auth-cmd')?.textContent || '';
-      navigator.clipboard?.writeText(cmd);
-      toast('Komut kopyalandı');
+      copyText(cmd, 'Komut kopyalandı');
     });
 
     document.getElementById('btn-oauth-manual-save')?.addEventListener('click', (e) => {

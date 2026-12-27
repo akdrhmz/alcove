@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -94,6 +93,11 @@ func ParseRef(raw string) (ImageRef, error) {
 	if ref.Repository == "" || ref.Tag == "" {
 		return ImageRef{}, fmt.Errorf("geçersiz imaj adı")
 	}
+	for _, seg := range strings.Split(ref.Repository, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return ImageRef{}, fmt.Errorf("geçersiz imaj adı")
+		}
+	}
 	return ref, nil
 }
 
@@ -148,47 +152,22 @@ func parseBearerChallenge(header string) (bearerChallenge, bool) {
 	return c, c.Realm != ""
 }
 
-func isPublicUpdaterIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	return netguard.IsPublicAddr(addr)
+var updaterTransport = &http.Transport{
+	DialContext:         netguard.PublicDialContext,
+	IdleConnTimeout:     30 * time.Second,
+	TLSHandshakeTimeout: 10 * time.Second,
 }
 
-func publicOnlyUpdaterDialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	if len(ips) == 0 {
-		return nil, errors.New("token alan adı çözümlenemedi")
-	}
-	for _, addr := range ips {
-		if !isPublicUpdaterIP(addr.IP) {
-			return nil, errors.New("token adresi özel veya yerel bir IP'ye çözümlendi")
+var tokenHTTPClient = &http.Client{
+	Timeout:   20 * time.Second,
+	Transport: updaterTransport,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("çok fazla token yönlendirmesi")
 		}
-	}
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	var lastErr error
-	for _, addr := range ips {
-		conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(addr.IP.String(), port))
-		if derr == nil {
-			return conn, nil
-		}
-		lastErr = derr
-	}
-	if lastErr == nil {
-		lastErr = errors.New("token alan adına bağlanılamadı")
-	}
-	return nil, lastErr
+		_, err := validateBearerRealm(req.Context(), req.URL.String())
+		return err
+	},
 }
 
 func validateBearerRealm(ctx context.Context, raw string) (*url.URL, error) {
@@ -201,7 +180,7 @@ func validateBearerRealm(ctx context.Context, raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("token alan adı çözümlenemedi")
 	}
 	for _, addr := range ips {
-		if !isPublicUpdaterIP(addr.IP) {
+		if !netguard.IsPublicIP(addr.IP) {
 			return nil, errors.New("token adresi özel veya yerel bir IP'ye çözümlendi")
 		}
 	}
@@ -225,21 +204,7 @@ func fetchBearerToken(ctx context.Context, ch bearerChallenge) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	client := &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			DialContext:     publicOnlyUpdaterDialContext,
-			IdleConnTimeout: 30 * time.Second,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("çok fazla token yönlendirmesi")
-			}
-			_, err := validateBearerRealm(req.Context(), req.URL.String())
-			return err
-		},
-	}
-	resp, err := client.Do(req)
+	resp, err := tokenHTTPClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -264,7 +229,7 @@ func fetchBearerToken(ctx context.Context, ch bearerChallenge) (string, error) {
 	return tok, nil
 }
 
-func fetchManifestDigest(ctx context.Context, client *http.Client, ref ImageRef) (string, error) {
+func fetchManifestDigest(ctx context.Context, client *http.Client, ref ImageRef, getToken func(context.Context, bearerChallenge) (string, error)) (string, error) {
 	manifestURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", ref.Registry, ref.Repository, url.PathEscape(ref.Tag))
 	accept := strings.Join([]string{
 		"application/vnd.oci.image.index.v1+json",
@@ -272,8 +237,8 @@ func fetchManifestDigest(ctx context.Context, client *http.Client, ref ImageRef)
 		"application/vnd.docker.distribution.manifest.list.v2+json",
 		"application/vnd.docker.distribution.manifest.v2+json",
 	}, ", ")
-	doReq := func(token string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
+	doReq := func(method, token string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, manifestURL, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -284,24 +249,34 @@ func fetchManifestDigest(ctx context.Context, client *http.Client, ref ImageRef)
 		}
 		return client.Do(req)
 	}
-	resp, err := doReq("")
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
+	token := ""
+	doAuthenticated := func(method string) (*http.Response, error) {
+		resp, err := doReq(method, token)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized {
+			return resp, err
+		}
 		ch, ok := parseBearerChallenge(resp.Header.Get("WWW-Authenticate"))
 		resp.Body.Close()
 		if !ok {
-			return "", fmt.Errorf("kayıt defteri kimlik doğrulaması desteklenmiyor")
+			return nil, fmt.Errorf("kayıt defteri kimlik doğrulaması desteklenmiyor")
 		}
 		if ch.Scope == "" {
 			ch.Scope = "repository:" + ref.Repository + ":pull"
 		}
-		token, err := fetchBearerToken(ctx, ch)
+		token, err = getToken(ctx, ch)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		resp, err = doReq(token)
+		return doReq(method, token)
+	}
+	resp, err := doAuthenticated(http.MethodHead)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode == http.StatusMethodNotAllowed || (resp.StatusCode == http.StatusOK && strings.TrimSpace(resp.Header.Get("Docker-Content-Digest")) == "") {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		resp, err = doAuthenticated(http.MethodGet)
 		if err != nil {
 			return "", err
 		}
@@ -341,7 +316,7 @@ func CheckOne(ctx context.Context, client *http.Client, t Target) ImageCheck {
 		out.Error = "yerel RepoDigest yok"
 		return out
 	}
-	digest, err := fetchManifestDigest(ctx, client, ref)
+	digest, err := fetchManifestDigest(ctx, client, ref, fetchBearerToken)
 	if err != nil {
 		out.Error = err.Error()
 		return out
@@ -358,12 +333,8 @@ func CheckAll(ctx context.Context, targets []Target) Result {
 	// validation as the bearer-token client, so a malicious image reference or
 	// registry redirect cannot reach internal services (SSRF).
 	client := &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			DialContext:         publicOnlyUpdaterDialContext,
-			IdleConnTimeout:     30 * time.Second,
-			TLSHandshakeTimeout: 10 * time.Second,
-		},
+		Timeout:   20 * time.Second,
+		Transport: updaterTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("çok fazla manifest yönlendirmesi")

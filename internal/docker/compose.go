@@ -24,6 +24,7 @@ type Stack struct {
 	HasDraft            bool          `json:"has_draft,omitempty"`
 	ComposePath         string        `json:"compose_path,omitempty"`
 	ExternalComposePath string        `json:"external_compose_path,omitempty"`
+	ExternalMultiFile   bool          `json:"external_multi_file,omitempty"`
 	Running             int           `json:"running"`
 	Total               int           `json:"total"`
 	WebPort             int           `json:"web_port,omitempty"`
@@ -51,6 +52,42 @@ func ValidStackName(name string) bool {
 	return stackNameRe.MatchString(name)
 }
 
+func validateExternalComposePath(p string) error {
+	if !filepath.IsAbs(p) {
+		return errors.New("geçersiz Compose yolu")
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	if ext != ".yml" && ext != ".yaml" {
+		return errors.New("geçersiz Compose dosyası")
+	}
+	li, err := os.Lstat(p)
+	if err != nil {
+		return errors.New("dosyaya erişilemedi (Compose)")
+	}
+	if li.Mode()&os.ModeSymlink != 0 || !li.Mode().IsRegular() {
+		return errors.New("sembolik bağlantı veya geçersiz Compose dosyası reddedildi")
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil || filepath.Clean(real) != filepath.Clean(p) {
+		return errors.New("sembolik bağlantı içeren Compose yolu reddedildi")
+	}
+	return nil
+}
+
+func externalComposeMultiFile(c Container) bool {
+	raw := strings.TrimSpace(c.Labels["com.docker.compose.project.config_files"])
+	if raw == "" {
+		return false
+	}
+	count := 0
+	for _, part := range strings.Split(raw, ",") {
+		if strings.TrimSpace(part) != "" {
+			count++
+		}
+	}
+	return count > 1
+}
+
 func externalComposeFile(c Container) string {
 	candidates := make([]string, 0, 5)
 	if raw := strings.TrimSpace(c.Labels["com.docker.compose.project.config_files"]); raw != "" {
@@ -69,15 +106,7 @@ func externalComposeFile(c Container) string {
 		candidates = append(candidates, filepath.Join(base, "compose.yaml"), filepath.Join(base, "compose.yml"), filepath.Join(base, "docker-compose.yml"))
 	}
 	for _, p := range candidates {
-		if !filepath.IsAbs(p) {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(p))
-		if ext != ".yml" && ext != ".yaml" {
-			continue
-		}
-		fi, err := os.Stat(p)
-		if err != nil || !fi.Mode().IsRegular() {
+		if validateExternalComposePath(p) != nil {
 			continue
 		}
 		f, err := os.Open(p)
@@ -137,8 +166,13 @@ func (m *ComposeManager) ListStacks(ctx context.Context) ([]Stack, error) {
 				byName[c.ComposeProject] = st
 			}
 			st.Total++
-			if !st.Managed && st.ExternalComposePath == "" {
-				st.ExternalComposePath = externalComposeFile(c)
+			if !st.Managed {
+				if externalComposeMultiFile(c) {
+					st.ExternalMultiFile = true
+				}
+				if st.ExternalComposePath == "" {
+					st.ExternalComposePath = externalComposeFile(c)
+				}
 			}
 			if c.State == "running" {
 				st.Running++
@@ -262,10 +296,10 @@ func (m *ComposeManager) save(ctx context.Context, name, content string, deploy,
 	if createOnly {
 		action = "create"
 	}
-	if origin != nil && origin.Source == "umbrel" {
-		// Umbrel creates ${APP_DATA_DIR} as the invoking user; Docker would
-		// create missing bind sources as root and non-root containers (user: 1000)
-		// then cannot write them.
+	if origin != nil && (origin.Source == "umbrel" || origin.Source == "casaos" || origin.Source == "runtipi") {
+		// Community templates (Umbrel/CasaOS/Runtipi) use relative bind paths;
+		// pre-creating them as the invoking user avoids Docker creating them as
+		// root, which breaks non-root containers (user: 1000).
 		ensureBindDirs(dir, content)
 	}
 	out, err := m.run(ctx, name, draft, action)
@@ -421,7 +455,11 @@ func (m *ComposeManager) UpdateStack(ctx context.Context, name, action string) (
 	if !ValidStackName(name) {
 		return "", fmt.Errorf("geçersiz stack adı %q (yalnız küçük harf, rakam, - ve _)", name)
 	}
-	ep, eerr := m.externalEditablePath(ctx, name)
+	st, ferr := m.findStack(ctx, name)
+	if ferr != nil {
+		return "", ferr
+	}
+	ep, eerr := m.externalPathForStack(st, true)
 	if eerr != nil {
 		if err != nil {
 			return "", err
@@ -444,7 +482,7 @@ func (m *ComposeManager) UpdateStack(ctx context.Context, name, action string) (
 	}
 	out, err := m.run(ctx, name, ep, action)
 	if err == nil {
-		m.refreshExternalLink(ctx, name)
+		m.refreshExternalLink(ctx, name, "")
 	}
 	return out, err
 }

@@ -346,6 +346,7 @@ func (s *Server) handleSaveBackupSource(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateMaintenanceOverview()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "source": backupSourceViewOf(src)})
 }
 
@@ -375,6 +376,7 @@ func (s *Server) handleDeleteBackupSource(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateMaintenanceOverview()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -455,15 +457,47 @@ func (s *Server) loadBackupProvider(ctx context.Context, src backupSourceConfig)
 			out.Summary.LatestAt = latestTime.UTC().Format(time.RFC3339)
 		}
 		for _, plan := range cfg.Plans {
-			snap, ok := latest[plan.Repo]
-			if !ok || snap.time.IsZero() {
+			repoSnaps := snaps[plan.Repo]
+			if len(repoSnaps) == 0 || len(plan.Paths) == 0 {
 				continue
 			}
-			out.Snapshots = append(out.Snapshots, backupProviderSnapshot{
-				ID: snap.ID, RepoID: plan.Repo, PlanID: plan.ID,
-				SourceID: src.ID, SourceType: src.Type, SourceName: src.Name,
-				Time: snap.time, Paths: append([]string{}, snap.Paths...), PlanPaths: append([]string{}, plan.Paths...),
-			})
+			// A repo can be shared by multiple plans; search newest-first for
+			// the latest snapshot(s) whose Paths actually cover this plan's
+			// paths instead of attaching only snaps[plan.Repo][0].
+			remaining := make([]bool, len(plan.Paths))
+			remCount := len(plan.Paths)
+			for i := range remaining {
+				remaining[i] = true
+			}
+			for _, snap := range repoSnaps {
+				if snap.time.IsZero() || len(snap.Paths) == 0 {
+					continue
+				}
+				matched := false
+				for i, pp := range plan.Paths {
+					if !remaining[i] {
+						continue
+					}
+					for _, sp := range snap.Paths {
+						if pathWithin(sp, pp) || pathWithin(pp, sp) {
+							remaining[i] = false
+							remCount--
+							matched = true
+							break
+						}
+					}
+				}
+				if matched {
+					out.Snapshots = append(out.Snapshots, backupProviderSnapshot{
+						ID: snap.ID, RepoID: plan.Repo, PlanID: plan.ID,
+						SourceID: src.ID, SourceType: src.Type, SourceName: src.Name,
+						Time: snap.time, Paths: append([]string{}, snap.Paths...), PlanPaths: append([]string{}, plan.Paths...),
+					})
+					if remCount == 0 {
+						break
+					}
+				}
+			}
 		}
 	case "restic":
 		snaps, err := s.listResticSnapshots(ctx, src.Repository, src.Password)
@@ -692,21 +726,28 @@ func (s *Server) resolveRestoreSource(ctx context.Context, sourceID, repoID, sna
 		if !allowed {
 			return restoreSourceInfo{}, http.StatusBadRequest, errors.New("geri yüklenecek yol bu snapshot'ta yok")
 		}
-		repoPath := ""
-		if filepath.IsAbs(src.Repository) {
-			repoPath = filepath.Clean(src.Repository)
-		} else if strings.HasPrefix(src.Repository, "local:") {
-			if p := strings.TrimPrefix(src.Repository, "local:"); filepath.IsAbs(p) {
-				repoPath = filepath.Clean(p)
-			}
-		}
 		return restoreSourceInfo{
-			RepoURI: src.Repository, Password: src.Password, RepoPath: repoPath,
-			SourceID: src.ID, SourceType: src.Type, SourceName: src.Name,
+			RepoURI: src.Repository, Password: src.Password,
+			PlanPaths: append([]string{}, found.Paths...),
+			RepoPath:  localRepoPath(src.Repository),
+			SourceID:  src.ID, SourceType: src.Type, SourceName: src.Name,
 		}, 0, nil
 	default:
 		return restoreSourceInfo{}, http.StatusBadRequest, errors.New("bu kaynak türü geri yüklemeyi desteklemiyor")
 	}
+}
+
+func localRepoPath(uri string) string {
+	uri = strings.TrimSpace(uri)
+	if filepath.IsAbs(uri) {
+		return filepath.Clean(uri)
+	}
+	if strings.HasPrefix(uri, "local:") {
+		if p := strings.TrimPrefix(uri, "local:"); filepath.IsAbs(p) {
+			return filepath.Clean(p)
+		}
+	}
+	return ""
 }
 
 func resolveBackrestRestore(ctx context.Context, s *Server, baseURL string, cfg backrestConfig, repoID, snapshotID, include string) (restoreSourceInfo, int, error) {
@@ -742,15 +783,30 @@ func resolveBackrestRestore(ctx context.Context, s *Server, baseURL string, cfg 
 	if err := s.backrestCallURL(ctx, baseURL, "ListSnapshots", map[string]string{"repoId": repoID}, &snaps); err != nil {
 		return restoreSourceInfo{}, http.StatusBadRequest, err
 	}
-	found := false
-	for _, snap := range snaps.Snapshots {
-		if snap.ID == snapshotID {
-			found = true
+	var selected *backrestSnapshot
+	for i := range snaps.Snapshots {
+		if snaps.Snapshots[i].ID == snapshotID {
+			selected = &snaps.Snapshots[i]
 			break
 		}
 	}
-	if !found {
+	if selected == nil {
 		return restoreSourceInfo{}, http.StatusNotFound, errors.New("snapshot bu depoda bulunamadı")
 	}
-	return restoreSourceInfo{RepoURI: repo.URI, Password: repo.Password, PlanPaths: planPaths}, 0, nil
+	inSnap := false
+	for _, sp := range selected.Paths {
+		if pathWithin(sp, include) {
+			inSnap = true
+			break
+		}
+	}
+	if !inSnap {
+		return restoreSourceInfo{}, http.StatusBadRequest, errors.New("geri yüklenecek yol bu snapshot'ta yok")
+	}
+	return restoreSourceInfo{
+		RepoURI:   repo.URI,
+		Password:  repo.Password,
+		PlanPaths: planPaths,
+		RepoPath:  localRepoPath(repo.URI),
+	}, 0, nil
 }

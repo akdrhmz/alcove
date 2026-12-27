@@ -1,12 +1,13 @@
 package system
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -16,6 +17,37 @@ const maxAdminOutput = 64 << 10
 // ErrSudoPasswordWrong is returned when sudo rejects the supplied password.
 var ErrSudoPasswordWrong = errors.New("sudo parolası doğrulanamadı")
 
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.max <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= t.max {
+		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
+		return len(p), nil
+	}
+	if len(t.buf)+len(p) > t.max {
+		drop := len(t.buf) + len(p) - t.max
+		copy(t.buf, t.buf[drop:])
+		t.buf = t.buf[:len(t.buf)-drop]
+	}
+	t.buf = append(t.buf, p...)
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
 func sudoBinary() (string, error) {
 	if p, err := exec.LookPath("sudo"); err == nil {
 		return p, nil
@@ -23,8 +55,12 @@ func sudoBinary() (string, error) {
 	return "", errors.New("sudo bulunamadı")
 }
 
-// RunSudo runs a command through sudo using the supplied password on stdin.
-// The password is never placed in argv or returned in errors.
+// Serialize the timestamp lifecycle: sudo's default non-TTY cache is shared
+// by subprocesses with the same parent PID (including simultaneous requests).
+var sudoGate = make(chan struct{}, 1)
+
+// RunSudo authenticates with a fresh password, then runs the command with no
+// password on its stdin. This requires a sudo policy that caches validation.
 func RunSudo(ctx context.Context, password string, args ...string) (string, error) {
 	if strings.TrimSpace(password) == "" {
 		return "", errors.New("yönetici parolası gerekli")
@@ -32,34 +68,75 @@ func RunSudo(ctx context.Context, password string, args ...string) (string, erro
 	if strings.ContainsAny(password, "\r\n\x00") || len(password) > 512 {
 		return "", errors.New("geçersiz yönetici parolası")
 	}
+	if len(args) == 0 {
+		return "", errors.New("çalıştırılacak komut belirtilmedi")
+	}
 	sudo, err := sudoBinary()
 	if err != nil {
 		return "", err
 	}
-	cmdArgs := append([]string{"-S", "-p", ""}, args...)
+	env := append(os.Environ(), "LC_ALL=C", "LANG=C")
+	select {
+	case sudoGate <- struct{}{}:
+		defer func() { <-sudoGate }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	// -k must be standalone: combined with -v it also prevents sudo from
+	// creating the timestamp needed by the following sudo -n.
+	invalidate := func(ctx context.Context) error {
+		cmd := exec.CommandContext(ctx, sudo, "-k")
+		cmd.Env = env
+		return cmd.Run()
+	}
+	if err := invalidate(ctx); err != nil {
+		return "", fmt.Errorf("sudo yetki kaydı sıfırlanamadı: %w", err)
+	}
+
+	defer func() {
+		kctx, kcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer kcancel()
+		_ = invalidate(kctx)
+	}()
+
+	authCmd := exec.CommandContext(ctx, sudo, "-S", "-p", "", "-v")
+	authCmd.Env = env
+	authCmd.WaitDelay = 5 * time.Second
+	authCmd.Stdin = strings.NewReader(password + "\n")
+	authBuf := &tailBuffer{max: maxAdminOutput}
+	authCmd.Stdout = authBuf
+	authCmd.Stderr = authBuf
+	if err := authCmd.Run(); err != nil {
+		out := authBuf.String()
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if strings.Contains(out, "Sorry, try again") || strings.Contains(out, "incorrect password") ||
+			strings.Contains(out, "Authentication failure") {
+			return out, ErrSudoPasswordWrong
+		}
+		return out, fmt.Errorf("sudo doğrulaması başarısız: %w", err)
+	}
+
+	// Step 2: run the actual command non-interactively with nil stdin.
+	cmdArgs := append([]string{"-n", "--"}, args...)
 	cmd := exec.CommandContext(ctx, sudo, cmdArgs...)
-	// Run sudo in its own process group so a timeout or client cancel kills the
-	// whole privileged package-manager tree, not only the sudo parent.
+	cmd.Env = env
+	// Let sudo relay termination to its elevated command. An unprivileged
+	// Alcove cannot reliably SIGKILL privileged descendants itself.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return cmd.Process.Signal(syscall.SIGTERM)
 	}
 	cmd.WaitDelay = 5 * time.Second
-	cmd.Stdin = strings.NewReader(password + "\n")
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	buf := &tailBuffer{max: maxAdminOutput}
+	cmd.Stdout = buf
+	cmd.Stderr = buf
 	err = cmd.Run()
 	out := buf.String()
-	if len(out) > maxAdminOutput {
-		out = out[len(out)-maxAdminOutput:]
-	}
 	if err != nil {
-		if strings.Contains(out, "Sorry, try again") || strings.Contains(out, "incorrect password") {
-			return out, ErrSudoPasswordWrong
+		if ctx.Err() != nil {
+			return out, ctx.Err()
 		}
 		return out, fmt.Errorf("komut başarısız: %w", err)
 	}

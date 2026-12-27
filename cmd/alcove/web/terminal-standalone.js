@@ -7,6 +7,7 @@ let fontSize = Math.max(10, Math.min(24, Number(params.get('font')) || 14));
 let term = null;
 let fitAddon = null;
 let ws = null;
+let keepaliveTimer = null;
 
 const $title = document.getElementById('title');
 const $status = document.getElementById('status');
@@ -71,7 +72,23 @@ function fit() {
   try { fitAddon?.fit(); } catch {}
 }
 
+function stopKeepalive() {
+  if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
+}
+
+function startKeepalive(sock) {
+  stopKeepalive();
+  keepaliveTimer = setInterval(() => {
+    if (ws !== sock || sock.readyState !== WebSocket.OPEN) {
+      stopKeepalive();
+      return;
+    }
+    try { sock.send('{"type":"ping"}'); } catch {}
+  }, 25000);
+}
+
 function closeSocket() {
+  stopKeepalive();
   if (!ws) return;
   const old = ws;
   ws = null;
@@ -103,6 +120,7 @@ function connect() {
       if (ws === sock && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols || 100, rows: term.rows || 30 }));
       }
+      startKeepalive(sock);
       term.focus();
     };
     sock.onmessage = (ev) => {
@@ -112,11 +130,13 @@ function connect() {
     };
     sock.onerror = () => {
       if (ws !== sock) return;
+      stopKeepalive();
       setStatus('err', opened ? 'Bağlantı hatası' : 'PTY bağlantısı kurulamadı');
       if (!opened) term.write('\r\n\x1b[31m[WebSocket PTY bağlantısı kurulamadı]\x1b[0m\r\n');
     };
     sock.onclose = () => {
       if (ws !== sock) return;
+      stopKeepalive();
       ws = null;
       setStatus('', 'Oturum kapandı');
       if (opened) term.write('\r\n\x1b[90m[Oturum kapandı — "Yeniden Bağlan" ile yeni kabuk açabilirsin]\x1b[0m\r\n');

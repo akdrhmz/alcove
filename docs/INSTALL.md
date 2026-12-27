@@ -5,14 +5,14 @@ Alcove tek bir Go ikilisidir. `install.sh` aynı sürüm etiketindeki ikiliyi in
 ## Hızlı kurulum (sistem modu)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/v0.1.52/install.sh | bash
+curl -fsSL https://kadirhamza.com/install.sh | bash
 ```
 
-Betiği çalıştırmadan önce incelemek için aynı komutta `| bash` yerine `-o install.sh` kullanın. Sistem modu root veya `sudo` ister. Debian/Ubuntu'da `curl` veya TLS sertifikaları eksikse `sudo apt-get update && sudo apt-get install curl ca-certificates` çalıştırın.
+Betiği önce incelemek için `curl -fsSL https://kadirhamza.com/install.sh -o install.sh` ile indirin. Sistem modu root veya `sudo` ister. Debian/Ubuntu'da `curl` veya TLS sertifikaları eksikse `sudo apt-get update && sudo apt-get install curl ca-certificates` çalıştırın.
 
 Kurulum sonunda adres **yalnız `127.0.0.1`** üzerinde dinlenir: `http://127.0.0.1:8080`. Başka cihazdan erişim için TLS'li ters vekil (Nginx Proxy Manager, Caddy, Angie) kullanın; portu doğrudan dış ağa bağlamayın.
 
-İlk yönetici hesabı: kurulum çıktısında (konsolda) yazdırılan **tek kullanımlık setup anahtarı** ile tarayıcıdaki kurulum ekranından oluşturulur. Çıktıyı kapattıysanız servis günlüğüne `sudo journalctl -u alcove` (kullanıcı modu: `journalctl --user -u alcove`) ile bakın. `alcove auth reset` yalnız önceden kurulmuş bir yönetici hesabını kurtarır.
+İlk yönetici hesabı: ilk başlatmada yazdırılan **tek kullanımlık setup anahtarı** ile tarayıcıdaki kurulum ekranından oluşturulur. systemd altında anahtar servis günlüğüne yazılır; `sudo journalctl -u alcove` (kullanıcı modu: `journalctl --user -u alcove`) ile görüntüleyin. `alcove auth reset` yalnız önceden kurulmuş bir yönetici hesabını kurtarır.
 
 ## Seçenekler
 
@@ -50,8 +50,8 @@ Ardından `docker.service` etkinleştirilir ve kurulumu yapan kullanıcı (`SUDO
 
 ## rclone ve Trivy
 
-- **rclone**: `v1.76.1` resmî arşivinin SHA-256 özeti doğrulanır. Arşivi açmak için `unzip` veya `python3` gerekir. Uyuşmazlıkta arşiv kurulmaz.
-- **Trivy**: `0.77.0` GitHub Releases'ten indirilir; sağlama dosyasının SHA-256'sı sabitlidir. Trivy ikilisi dosya kökünden (`ALCOVE_FILES_ROOT`) çalıştırılmaz; farklı bir yere kurduysanız `ALCOVE_TRIVY_BIN` ile belirtin.
+- **rclone**: `v1.76.1` resmî arşivinin SHA-256 özeti doğrulanır (`--user` modunda `~/.local/share/alcove/bin/rclone` altına kurulur). Arşivi açmak için `unzip` veya `python3` gerekir. Uyuşmazlıkta arşiv kurulmaz.
+- **Trivy**: `0.77.0` GitHub Releases'ten indirilir; sağlama dosyasının SHA-256'sı sabitlidir. Trivy ikilisi dosya kökünden (`ALCOVE_FILES_ROOT`) çalıştırılmaz; bu nedenle `--user` modunda (`ALCOVE_FILES_ROOT=$HOME`) `~/.local/bin/trivy` kurulmaz — Trivy'yi dosya kökü dışına (ör. `/usr/local/bin/trivy`) kurun veya `ALCOVE_TRIVY_BIN` ile belirtin.
 
 ## Dosya konumları
 
@@ -62,7 +62,7 @@ Ardından `docker.service` etkinleştirilir ve kurulumu yapan kullanıcı (`SUDO
 | Servis | `/etc/systemd/system/alcove.service` | `~/.config/systemd/user/alcove.service` |
 | Disk yardımcısı | `/usr/local/sbin/alcove-disk-helper` + sudoers | yok |
 
-`ALCOVE_DATA_DIR`, `ALCOVE_LISTEN`, `ALCOVE_FILES_ROOT` ortam değişkenleriyle değiştirilebilir (tam liste README'de).
+`ALCOVE_DATA_DIR`, `ALCOVE_LISTEN`, `ALCOVE_FILES_ROOT` ortam değişkenleriyle değiştirilebilir (tam liste README'de). Kalıcı özel ortam değişkenleri için sistem modunda `/etc/default/alcove`, `--user` modunda `~/.config/alcove/env` dosyası kullanılır.
 
 ## Docker Compose ile kurulum
 

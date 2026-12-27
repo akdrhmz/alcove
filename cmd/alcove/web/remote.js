@@ -1,12 +1,16 @@
-import { api, closeModal, loadCoreData, render, showModal, toast } from "./app.js?v=pkg217";
-import { openCtxMenu } from "./desktop.js?v=pkg217";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg217";
-import { openInstallModal } from "./store.js?v=pkg217";
-import { icon } from "/icons.js?v=pkg217";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg220";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg220";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg220";
+import { openInstallModal } from "./store.js?v=pkg220";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg220";
+import { icon } from "/icons.js?v=pkg220";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
 let termStatus = 'disconnected'; // disconnected | connecting | connected
+let termConnectGen = 0;
+let termPendingFrames = [];
+let termKeepaliveTimer = null;
 
 let xtermFit = null;
 
@@ -52,6 +56,32 @@ let novncConnectGen = 0;
 
 let novncModulePromise = null;
 let novncShowKeys = false;
+let novncTouchpad = null;
+let novncKbdCtrl = null;
+function loadVncMouseMode() {
+  try {
+    const saved = localStorage.getItem('alcove_vnc_mouse_mode');
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+  } catch {}
+  return isCoarsePointer();
+}
+let novncMouseMode = loadVncMouseMode();
+function setVncMouseMode(on) {
+  novncMouseMode = !!on;
+  try { localStorage.setItem('alcove_vnc_mouse_mode', novncMouseMode ? '1' : '0'); } catch {}
+  novncTouchpad?.setEnabled(novncMouseMode);
+  const tb = document.getElementById('btn-novnc-mouse');
+  if (tb) {
+    tb.classList.toggle('btn-primary', novncMouseMode);
+    tb.textContent = novncMouseMode ? 'Fare Modu' : 'Dokunmatik';
+  }
+  const fb = document.getElementById('btn-novnc-fab-mode');
+  if (fb) {
+    fb.classList.toggle('is-active', novncMouseMode);
+    fb.textContent = novncMouseMode ? 'Fare' : 'Dokun';
+  }
+}
 
 // ---- Window: Built-in Web Terminal (Real xterm.js PTY — Host + Container Exec) ----
 function renderTerminalWindow() {
@@ -150,9 +180,10 @@ function renderVncWindow() {
             <div class="novnc-toolbar-group novnc-tb-actions">
               <button class="btn btn-sm ${novncScale ? 'btn-primary' : ''}" id="btn-novnc-scale" title="Ekranı pencereye sığdır">${icon('maximize', 13)} Sığdır</button>
               <button class="btn btn-sm" id="btn-novnc-full" title="Tam ekran">${icon('maximize', 13)} Tam Ekran</button>
+              <button class="btn btn-sm ${novncMouseMode ? 'btn-primary' : ''}" id="btn-novnc-mouse" title="Fare (Touchpad) modu: 1 parmak imleç, dokun sol tık, 2 parmak sağ tık/kaydır">${novncMouseMode ? 'Fare Modu' : 'Dokunmatik'}</button>
               <button class="btn btn-sm" id="btn-novnc-clip" title="Uzak pano">${icon('copy', 13)} Pano</button>
               <button class="btn btn-sm" id="btn-novnc-cad" title="Ctrl+Alt+Del gönder">Ctrl+Alt+Del</button>
-              <button class="btn btn-sm novnc-mobile-only ${novncShowKeys ? 'btn-primary' : ''}" id="btn-novnc-keys" title="Ekstra tuşlar">${icon('terminal', 13)} Tuşlar</button>
+              <button class="btn btn-sm novnc-mobile-only ${novncShowKeys ? 'btn-primary' : ''}" id="btn-novnc-keys" title="Klavyeyi aç ve özel tuşları göster">${icon('terminal', 13)} Klavye</button>
               ${(state.vncActive.id && (String(state.vncActive.id).startsWith('local-') || state.desktops.some((d) => d.id === state.vncActive.id))) ? `<button class="btn btn-sm vnc-desktop-only" id="btn-novnc-popout" title="Ayrı tarayıcı penceresinde aç">${icon('external', 13)} Ayrı Pencere</button>` : ''}
               <button class="btn btn-sm" id="btn-novnc-reconn" title="Yeniden Bağlan">${icon('refresh', 13)} Yeniden</button>
               ${editable ? `<button class="btn btn-sm" id="btn-vnc-edit-active">${icon('edit', 13)} Düzenle</button>` : ''}
@@ -173,10 +204,15 @@ function renderVncWindow() {
               <button type="button" class="btn btn-sm" data-novnc-key="ArrowDown" data-novnc-ks="65364">↓</button>
               <button type="button" class="btn btn-sm" data-novnc-key="ArrowRight" data-novnc-ks="65363">→</button>
             </div>
-            <input class="input novnc-type-input" id="novnc-type-input" placeholder="Yazmak için dokun (mobil klavye)…" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <input class="input novnc-type-input" id="novnc-type-input" type="text" inputmode="text" enterkeyhint="send" placeholder="Android/mobil klavyeyle yaz (Türkçe destekli)…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
           </div>
-          <div class="novnc-wrap">
+          <div class="novnc-wrap" id="novnc-wrap-el">
             <div id="novnc-screen" tabindex="0" aria-label="Canlı VNC uzak masaüstü ekranı"></div>
+            <div class="novnc-fab-bar ${novncMouseMode ? 'is-mouse' : ''}" id="novnc-fab-bar" aria-label="VNC mobil hızlı kontroller">
+              <button type="button" class="novnc-fab-btn" id="btn-novnc-fab-kbd" title="Klavyeyi aç">⌨ Klavye</button>
+              <button type="button" class="novnc-fab-btn" id="btn-novnc-fab-rclick" title="İmleç konumuna sağ tık">Sağ Tık</button>
+              <button type="button" class="novnc-fab-btn ${novncMouseMode ? 'is-active' : ''}" id="btn-novnc-fab-mode" title="Fare / Dokunmatik modu değiştir">${novncMouseMode ? 'Fare' : 'Dokun'}</button>
+            </div>
             <div class="novnc-auth-overlay" id="novnc-auth-overlay" ${novncAuthRequired ? '' : 'hidden'}>
               <form class="novnc-auth-card" id="novnc-auth-form">
                 <h4 class="novnc-auth-title">${icon('lock', 16)} VNC Parolası Gerekli</h4>
@@ -410,6 +446,9 @@ function syncNoVNCAuthOverlay() {
 
 function disconnectRFB() {
   novncConnectGen++;
+  document.documentElement.classList.remove('vnc-pseudo-active');
+  if (novncTouchpad) { novncTouchpad.destroy(); novncTouchpad = null; }
+  if (novncKbdCtrl) { novncKbdCtrl.destroy(); novncKbdCtrl = null; }
   if (runtime.novncRFB) {
     const old = runtime.novncRFB;
     runtime.novncRFB = null;
@@ -424,16 +463,28 @@ function disconnectRFB() {
   novncAuthMsg = '';
 }
 
+function syncNoVNCTouchpad() {
+  const wrap = document.getElementById('novnc-wrap-el');
+  if (!wrap) return;
+  if (novncTouchpad) { novncTouchpad.destroy(); novncTouchpad = null; }
+  novncTouchpad = attachTouchpad({
+    container: wrap,
+    getCanvas: () => runtime.novncHostEl?.querySelector('canvas') || document.querySelector('#novnc-screen canvas'),
+    enabled: novncMouseMode,
+  });
+}
+
 async function mountAndConnectRFB(forceReconnect = false) {
   const screen = document.getElementById('novnc-screen');
   if (!screen || !state.vncActive || !isRawVNCEntry(state.vncActive)) return;
 
-  if (!forceReconnect && runtime.novncRFB && runtime.novncHostEl && novncActiveKey === state.vncActive.id) {
+  if (!forceReconnect && (runtime.novncRFB || novncStatus === 'connecting') && runtime.novncHostEl && novncActiveKey === state.vncActive.id) {
     if (runtime.novncHostEl.parentElement !== screen) {
       screen.innerHTML = '';
       screen.appendChild(runtime.novncHostEl);
     }
-    try { runtime.novncRFB.scaleViewport = novncScale; } catch {}
+    if (runtime.novncRFB) runtime.novncRFB.scaleViewport = novncScale;
+    syncNoVNCTouchpad();
     updateNoVNCBadge();
     syncNoVNCAuthOverlay();
     return;
@@ -457,7 +508,7 @@ async function mountAndConnectRFB(forceReconnect = false) {
   try {
     if (!novncModulePromise) novncModulePromise = import('/vendor/novnc/rfb.js');
     const { default: RFB } = await novncModulePromise;
-    if (myGen !== novncConnectGen || !isWinVisible('vnc') || !state.vncActive || state.vncActive.id !== target.id) return;
+    if (myGen !== novncConnectGen || !(isWinVisible('vnc') || state.minimized.vnc) || state.vncActive?.id !== target.id) return;
     const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsURL = `${wsProto}//${location.host}/api/vnc/ws?id=${encodeURIComponent(target.id)}`;
     const rfb = new RFB(runtime.novncHostEl, wsURL);
@@ -471,6 +522,7 @@ async function mountAndConnectRFB(forceReconnect = false) {
       novncError = '';
       novncAuthRequired = false;
       novncAuthMsg = '';
+      syncNoVNCTouchpad();
       updateNoVNCBadge();
       syncNoVNCAuthOverlay();
     });
@@ -620,8 +672,12 @@ function openSSHHostsModal(editing = null) {
     closeModal();
     disconnectTerminalWS();
     runtime.xterm?.reset();
-    render();
-    connectTerminalWS();
+    if (!isWinVisible('terminal')) {
+      openWin('terminal');
+    } else {
+      render();
+      connectTerminalWS();
+    }
   }));
   document.querySelectorAll('[data-ssh-edit]').forEach((b) => b.addEventListener('click', () => {
     const h = state.sshHosts.find((x) => x.id === b.dataset.sshEdit);
@@ -657,6 +713,7 @@ function fitXterm() {
 function disposeXterm() {
   if (xtermResizeTimer) { clearTimeout(xtermResizeTimer); xtermResizeTimer = null; }
   if (xtermResizeObs) { xtermResizeObs.disconnect(); xtermResizeObs = null; }
+  termPendingFrames = [];
   if (runtime.xterm) {
     try { runtime.xterm.dispose(); } catch {}
     runtime.xterm = null;
@@ -752,6 +809,10 @@ function mountXterm() {
     runtime.xterm.onResize(({ cols, rows }) => sendTerminalResize(cols, rows));
     el.innerHTML = '';
     runtime.xterm.open(el);
+    if (termPendingFrames.length) {
+      for (const frame of termPendingFrames) runtime.xterm.write(frame);
+      termPendingFrames = [];
+    }
   }
   if (xtermResizeObs) { xtermResizeObs.disconnect(); xtermResizeObs = null; }
   if (typeof ResizeObserver === 'function') {
@@ -777,7 +838,25 @@ function updateTermBadge() {
   b.innerHTML = `<span class="dot ${st.dot}"></span> ${st.label}`;
 }
 
+function stopTermKeepalive() {
+  if (termKeepaliveTimer) { clearInterval(termKeepaliveTimer); termKeepaliveTimer = null; }
+}
+
+function startTermKeepalive(ws) {
+  stopTermKeepalive();
+  termKeepaliveTimer = setInterval(() => {
+    if (runtime.termWS !== ws || ws.readyState !== WebSocket.OPEN) {
+      stopTermKeepalive();
+      return;
+    }
+    try { ws.send('{"type":"ping"}'); } catch {}
+  }, 25000);
+}
+
 function disconnectTerminalWS() {
+  termConnectGen++;
+  termPendingFrames = [];
+  stopTermKeepalive();
   if (runtime.termWS) {
     const old = runtime.termWS;
     runtime.termWS = null;
@@ -801,9 +880,17 @@ function sendTerminalInput(str) {
   return false;
 }
 
-function connectTerminalWS() {
+async function connectTerminalWS() {
   disconnectTerminalWS();
   if (!state.termEnabled || !state.authenticated) return;
+  const gen = ++termConnectGen;
+  termStatus = 'connecting';
+  updateTermBadge();
+  if (!termFontReady) {
+    await ensureTermFont();
+    if (gen !== termConnectGen || !state.authenticated || !state.termEnabled) return;
+    if (!isWinVisible('terminal') && !state.minimized.terminal) return;
+  }
   if (!runtime.xterm) mountXterm();
   fitXterm();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -815,8 +902,6 @@ function connectTerminalWS() {
     cols: String(cols),
     rows: String(rows),
   });
-  termStatus = 'connecting';
-  updateTermBadge();
   let opened = false;
   try {
     const ws = new WebSocket(`${proto}//${location.host}/api/terminal/ws?${q}`);
@@ -829,15 +914,18 @@ function connectTerminalWS() {
       updateTermBadge();
       fitXterm();
       sendTerminalResize(runtime.xterm?.cols || cols, runtime.xterm?.rows || rows);
+      startTermKeepalive(ws);
       runtime.xterm?.focus();
     };
     ws.onmessage = (ev) => {
-      if (runtime.termWS !== ws || !runtime.xterm) return;
-      if (typeof ev.data === 'string') runtime.xterm.write(ev.data);
-      else runtime.xterm.write(new Uint8Array(ev.data));
+      if (runtime.termWS !== ws) return;
+      const chunk = typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data);
+      if (runtime.xterm) runtime.xterm.write(chunk);
+      else termPendingFrames.push(chunk);
     };
     ws.onerror = () => {
       if (runtime.termWS !== ws) return;
+      stopTermKeepalive();
       termStatus = 'disconnected';
       updateTermBadge();
       if (!opened) {
@@ -846,6 +934,7 @@ function connectTerminalWS() {
     };
     ws.onclose = () => {
       if (runtime.termWS !== ws) return;
+      stopTermKeepalive();
       runtime.termWS = null;
       termStatus = 'disconnected';
       updateTermBadge();
@@ -862,11 +951,16 @@ function connectTerminalWS() {
 
 let vncGlobalKeysBound = false;
 
+function setVncPseudoFull(el, on) {
+  el?.classList.toggle('vnc-pseudo-full', !!on);
+  document.documentElement.classList.toggle('vnc-pseudo-active', !!on);
+}
+
 function toggleVncStageFullscreen() {
   const el = document.getElementById('vnc-stage-el');
   if (!el) return;
   if (el.classList.contains('vnc-pseudo-full')) {
-    el.classList.remove('vnc-pseudo-full');
+    setVncPseudoFull(el, false);
     return;
   }
   if (document.fullscreenElement) {
@@ -875,9 +969,9 @@ function toggleVncStageFullscreen() {
     return;
   }
   if (el.requestFullscreen) {
-    el.requestFullscreen().catch(() => el.classList.toggle('vnc-pseudo-full'));
+    el.requestFullscreen().catch(() => setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full')));
   } else {
-    el.classList.toggle('vnc-pseudo-full');
+    setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full'));
   }
 }
 
@@ -897,15 +991,7 @@ function novncSendKey(keysym, code) {
 
 function novncTypeText(text) {
   if (!runtime.novncRFB || !text) return;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    let code = '';
-    if (ch === ' ') code = 'Space';
-    else if (/[0-9]/.test(ch)) code = `Digit${ch}`;
-    else if (/[a-zA-Z]/.test(ch)) code = `Key${ch.toUpperCase()}`;
-    else if (ch === '\n') { novncSendKey(0xFF0D, 'Enter'); continue; }
-    novncSendKey(cp, code);
-  }
+  sendUnicodeText((ks, code) => novncSendKey(ks, code), text);
 }
 
 function openStandaloneTerminal() {
@@ -951,7 +1037,7 @@ function bindVncEvents() {
       openCtxMenu(e.clientX, e.clientY, [
         { label: 'Bağlan', icon: 'play', onClick: () => { state.vncActive = { id, url, name, protocol }; render(); } },
         !isRaw ? { label: 'Yeni Sekmede Aç', icon: 'external', href: url } : null,
-        { label: 'URL Kopyala', icon: 'copy', onClick: () => { navigator.clipboard?.writeText(url); toast('URL kopyalandı'); } },
+        { label: 'URL Kopyala', icon: 'copy', onClick: () => copyText(url, 'URL kopyalandı') },
         saved ? { sep: true } : null,
         saved ? { label: 'Düzenle', icon: 'edit', onClick: () => openAddDesktopModal(saved) } : null,
         saved ? { label: 'Sil', icon: 'trash', danger: true, onClick: async () => {
@@ -995,37 +1081,61 @@ function bindVncEvents() {
     try { win.opener = null; } catch {}
   });
   document.getElementById('btn-novnc-popout')?.addEventListener('click', openStandaloneVnc);
-  document.getElementById('btn-novnc-keys')?.addEventListener('click', () => {
-    novncShowKeys = !novncShowKeys;
+  const openVncKeyboardNow = (toggle = false) => {
     const tray = document.getElementById('novnc-keys');
     const btn = document.getElementById('btn-novnc-keys');
-    if (tray) tray.hidden = !novncShowKeys;
-    btn?.classList.toggle('btn-primary', novncShowKeys);
-    if (novncShowKeys) setTimeout(() => document.getElementById('novnc-type-input')?.focus({ preventScroll: true }), 30);
+    if (toggle && novncShowKeys && document.activeElement === document.getElementById('novnc-type-input')) {
+      novncShowKeys = false;
+      if (tray) tray.hidden = true;
+      btn?.classList.remove('btn-primary');
+      novncKbdCtrl?.blur();
+      novncTouchpad?.syncCursor();
+      return;
+    }
+    novncShowKeys = true;
+    if (tray) tray.hidden = false;
+    btn?.classList.add('btn-primary');
+    // Synchronous focus inside user tap opens Android soft keyboard on first touch.
+    novncKbdCtrl?.focus();
+    novncTouchpad?.syncCursor();
+  };
+  document.getElementById('btn-novnc-mouse')?.addEventListener('click', () => {
+    setVncMouseMode(!novncMouseMode);
+    document.getElementById('novnc-fab-bar')?.classList.toggle('is-mouse', novncMouseMode);
+    toast(novncMouseMode ? 'Fare (Touchpad) modu açık — 1 parmak imleç, 2 parmak sağ tık/kaydır' : 'Doğrudan dokunmatik mod açık');
   });
+  document.getElementById('btn-novnc-fab-mode')?.addEventListener('click', () => {
+    setVncMouseMode(!novncMouseMode);
+    document.getElementById('novnc-fab-bar')?.classList.toggle('is-mouse', novncMouseMode);
+  });
+  document.getElementById('btn-novnc-fab-rclick')?.addEventListener('click', () => {
+    if (!runtime.novncRFB) return toast('Aktif VNC bağlantısı yok', 'err');
+    if (!novncMouseMode) setVncMouseMode(true);
+    novncTouchpad?.rightClick();
+  });
+  document.getElementById('btn-novnc-fab-kbd')?.addEventListener('click', () => openVncKeyboardNow(true));
+  document.getElementById('btn-novnc-keys')?.addEventListener('click', () => openVncKeyboardNow(true));
   document.querySelectorAll('#novnc-keys [data-novnc-key]').forEach((b) => b.addEventListener('click', () => {
     novncSendKey(Number(b.dataset.novncKs) || 0, b.dataset.novncKey || '');
-    runtime.novncRFB?.focus?.();
+    if (novncShowKeys) novncKbdCtrl?.focus();
+    else runtime.novncRFB?.focus?.();
   }));
   document.querySelectorAll('#novnc-keys [data-novnc-mod]').forEach((b) => b.addEventListener('click', () => {
     b.classList.toggle('btn-primary');
   }));
   const typeInp = document.getElementById('novnc-type-input');
+  if (novncKbdCtrl) { novncKbdCtrl.destroy(); novncKbdCtrl = null; }
   if (typeInp) {
-    typeInp.addEventListener('input', () => {
-      const val = typeInp.value;
-      typeInp.value = '';
-      if (val) novncTypeText(val);
-    });
-    typeInp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); novncSendKey(0xFF0D, 'Enter'); }
-      else if (e.key === 'Backspace' && !typeInp.value) { e.preventDefault(); novncSendKey(0xFF08, 'Backspace'); }
+    novncKbdCtrl = bindMobileKeyboardInput(typeInp, {
+      onText: (txt) => novncTypeText(txt),
+      onBackspace: () => novncSendKey(0xFF08, 'Backspace'),
+      onEnter: () => novncSendKey(0xFF0D, 'Enter'),
     });
   }
   if (!vncGlobalKeysBound) {
     vncGlobalKeysBound = true;
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') document.getElementById('vnc-stage-el')?.classList.remove('vnc-pseudo-full');
+      if (e.key === 'Escape') setVncPseudoFull(document.getElementById('vnc-stage-el'), false);
     });
   }
   document.getElementById('novnc-auth-form')?.addEventListener('submit', (e) => {

@@ -266,10 +266,7 @@ func parseCaddyfile(content string) []proxyRoute {
 				siteHeader = strings.TrimSpace(header.String())
 				header.Reset()
 				body.Reset()
-				inSite = siteHeader != "" && !strings.HasPrefix(siteHeader, "(") && !strings.HasPrefix(siteHeader, "http://") && !strings.HasPrefix(siteHeader, "https://") || (strings.Contains(siteHeader, ".") && !strings.HasPrefix(siteHeader, "("))
-				if strings.HasPrefix(siteHeader, "(") {
-					inSite = false
-				}
+				inSite = len(caddySiteDomains(siteHeader)) > 0
 			} else if inSite {
 				body.WriteRune(r)
 			}
@@ -361,6 +358,16 @@ func caddyReverseProxyTarget(body string) (proxyTarget, bool) {
 			continue
 		}
 		if inReverse {
+			if strings.EqualFold(fields[0], "to") {
+				for _, f := range fields[1:] {
+					if f == "{" || f == "}" {
+						continue
+					}
+					if t, ok := parseProxyTarget(f); ok {
+						return t, true
+					}
+				}
+			}
 			if strings.Contains(line, "{") {
 				depth++
 			}
@@ -452,6 +459,17 @@ func stripNginxComments(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+func proxyPassHasExplicitPort(raw string) bool {
+	raw = strings.TrimSpace(strings.Trim(raw, "`\"'"))
+	raw = strings.TrimRight(raw, ";,{")
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Port() != ""
+}
+
 func processNginxServerBlock(body string, upstreams map[string]proxyTarget, out *[]proxyRoute) {
 	seen := map[string]bool{}
 	var domains []string
@@ -479,7 +497,7 @@ func processNginxServerBlock(body string, upstreams map[string]proxyTarget, out 
 		if !ok {
 			continue
 		}
-		if up, ok := upstreams[t.Host]; ok && t.Port == 80 {
+		if up, ok := upstreams[t.Host]; ok && !proxyPassHasExplicitPort(m[1]) {
 			t = up
 		}
 		target = t
@@ -777,7 +795,11 @@ func uniqueRouteDomainCount(routes []proxyRoute) int {
 }
 
 func (s *Server) syncProxy(ctx context.Context) error {
+	s.proxySyncMu.Lock()
+	defer s.proxySyncMu.Unlock()
+
 	s.npmMu.Lock()
+	gen := s.proxyGen
 	pref := normalizeProxyProvider(s.proxyPref)
 	s.npmLastAttempt = time.Now()
 	s.npmSyncing = true
@@ -791,7 +813,6 @@ func (s *Server) syncProxy(ctx context.Context) error {
 	}()
 
 	var containers []docker.Container
-	details := map[string]docker.ContainerDetail{}
 	var dockerErr error
 	if s.docker != nil {
 		list, err := s.docker.Containers(ctx)
@@ -799,11 +820,6 @@ func (s *Server) syncProxy(ctx context.Context) error {
 			dockerErr = err
 		} else {
 			containers = list
-			for _, c := range list {
-				if d, err := s.docker.Inspect(ctx, c.ID); err == nil {
-					details[c.ID] = d
-				}
-			}
 		}
 	}
 	detected := detectProxyContainers(containers)
@@ -811,24 +827,27 @@ func (s *Server) syncProxy(ctx context.Context) error {
 
 	fail := func(err error) error {
 		s.npmMu.Lock()
-		s.proxyPref = pref
-		s.proxyDetected = detected
-		s.proxyEffective = effective
-		s.npmLastErr = err.Error()
+		if s.proxyGen == gen {
+			s.proxyDetected = detected
+			s.proxyEffective = effective
+			s.npmLastErr = err.Error()
+		}
 		s.npmMu.Unlock()
 		return err
 	}
 
 	finish := func(mappings []npmMapping, externals []npmExternal, hostCount int, source string) error {
 		s.npmMu.Lock()
-		s.npmMappings = mappings
-		s.npmExternals = externals
-		s.npmHostCount = hostCount
-		s.proxyDetected = detected
-		s.proxyEffective = effective
-		s.proxySource = source
-		s.npmLastSync = time.Now()
-		s.npmLastErr = ""
+		if s.proxyGen == gen {
+			s.npmMappings = mappings
+			s.npmExternals = externals
+			s.npmHostCount = hostCount
+			s.proxyDetected = detected
+			s.proxyEffective = effective
+			s.proxySource = source
+			s.npmLastSync = time.Now()
+			s.npmLastErr = ""
+		}
 		s.npmMu.Unlock()
 		return nil
 	}
@@ -843,8 +862,22 @@ func (s *Server) syncProxy(ctx context.Context) error {
 		return fail(dockerErr)
 	}
 
+	inspectAll := func() map[string]docker.ContainerDetail {
+		details := map[string]docker.ContainerDetail{}
+		if s.docker == nil {
+			return details
+		}
+		for _, c := range containers {
+			if d, err := s.docker.Inspect(ctx, c.ID); err == nil {
+				details[c.ID] = d
+			}
+		}
+		return details
+	}
+
 	var routes []proxyRoute
 	var source string
+	var details map[string]docker.ContainerDetail
 
 	switch effective {
 	case "npm":
@@ -852,6 +885,7 @@ func (s *Server) syncProxy(ctx context.Context) error {
 		if err != nil {
 			return fail(err)
 		}
+		details = inspectAll()
 		mappings := matchNPMHosts(hosts, containers, details)
 		externals := collectNPMExternals(hosts, mappings, s.listenPort())
 		return finish(mappings, externals, len(hosts), "NPM API")
@@ -902,6 +936,7 @@ func (s *Server) syncProxy(ctx context.Context) error {
 			if len(routes) == 0 {
 				return fail(errors.New("reverse_proxy kuralı bulunamadı: Caddyfile"))
 			}
+			details = inspectAll()
 		}
 
 	case "nginx":
@@ -937,6 +972,7 @@ func (s *Server) syncProxy(ctx context.Context) error {
 		if len(routes) == 0 {
 			return fail(errors.New("server_name + proxy_pass bulunamadı: Nginx yapılandırması"))
 		}
+		details = inspectAll()
 	default:
 		return finish(nil, nil, 0, "")
 	}
@@ -988,6 +1024,7 @@ func (s *Server) handleProxySave(w http.ResponseWriter, r *http.Request, _ store
 		return
 	}
 	s.npmMu.Lock()
+	s.proxyGen++
 	s.proxyPref = normalizeProxyProvider(p)
 	s.npmLastSync = time.Time{}
 	s.npmLastAttempt = time.Time{}

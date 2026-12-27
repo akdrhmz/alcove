@@ -278,15 +278,18 @@ func (s *Store) UpdateOwnProfile(username string, in ProfileUpdate) (Profile, er
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Re-resolve the account after the lock gap.
+	// Re-resolve the account after the lock gap and verify credentials and
+	// active status did not change while PBKDF2 ran outside the lock.
 	idx := -1
 	if isAdmin {
-		if s.state.Admin == nil || s.state.Admin.Username != oldUsername {
+		if s.state.Admin == nil || s.state.Admin.Username != oldUsername ||
+			s.state.Admin.PasswordSalt != saltHex || s.state.Admin.PasswordHash != hash {
 			return Profile{}, errors.New("hesap değişti, tekrar deneyin")
 		}
 	} else {
 		idx = s.memberIndexLocked(oldUsername)
-		if idx < 0 || s.state.Users[idx].Username != oldUsername {
+		if idx < 0 || s.state.Users[idx].Username != oldUsername || s.state.Users[idx].Disabled ||
+			s.state.Users[idx].PasswordSalt != saltHex || s.state.Users[idx].PasswordHash != hash {
 			return Profile{}, errors.New("hesap değişti, tekrar deneyin")
 		}
 	}

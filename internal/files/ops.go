@@ -71,17 +71,6 @@ func uniqueCopyName(dirFull, base string, isDir bool) string {
 	}
 }
 
-func parentRelOf(norm string) string {
-	if idx := strings.LastIndex(norm, "/"); idx > 0 {
-		return norm[:idx]
-	}
-	return ""
-}
-
-func isWithinOrEqual(dirNorm, targetNorm string) bool {
-	return dirNorm == targetNorm || strings.HasPrefix(dirNorm, targetNorm+"/")
-}
-
 func entryFromInfo(name, norm string, fi os.FileInfo) Entry {
 	isDir := fi.IsDir()
 	ext := ""
@@ -148,51 +137,7 @@ func (m *Manager) resolveExistingDir(rawRel string) (full, norm string, err erro
 // It blocks symlinks, self-copying into a descendant, and enforces file/byte safety limits.
 // Name collisions in the destination produce unique names like "dosya (kopya).ext".
 func (m *Manager) Copy(srcRel, dstDirRel string) (Entry, error) {
-	srcFull, srcNorm, srcInfo, err := m.resolveExistingItem(srcRel)
-	if err != nil {
-		return Entry{}, err
-	}
-	dstDirFull, dstDirNorm, err := m.resolveExistingDir(dstDirRel)
-	if err != nil {
-		return Entry{}, err
-	}
-	if srcInfo.IsDir() && isWithinOrEqual(dstDirNorm, srcNorm) {
-		return Entry{}, errors.New("klasör kendi içine kopyalanamaz")
-	}
-
-	base := path.Base(srcNorm)
-	targetName := uniqueCopyName(dstDirFull, base, srcInfo.IsDir())
-	targetRel := targetName
-	if dstDirNorm != "" {
-		targetRel = dstDirNorm + "/" + targetName
-	}
-	dstFull, dstNorm, err := m.Resolve(targetRel)
-	if err != nil {
-		return Entry{}, err
-	}
-
-	stats := &copyStats{}
-	if err := copyPathTo(srcFull, dstFull, srcInfo, 0, stats, false); err != nil {
-		_ = os.RemoveAll(dstFull)
-		return Entry{}, err
-	}
-	fi, err := os.Stat(dstFull)
-	if err != nil {
-		ext := ""
-		if !srcInfo.IsDir() {
-			ext = strings.ToLower(filepath.Ext(targetName))
-		}
-		return Entry{
-			Name:    targetName,
-			Path:    dstNorm,
-			IsDir:   srcInfo.IsDir(),
-			Size:    stats.bytes,
-			ModTime: time.Now().Unix(),
-			Ext:     ext,
-			Kind:    classify(srcInfo.IsDir(), ext),
-		}, nil
-	}
-	return entryFromInfo(targetName, dstNorm, fi), nil
+	return m.CopyTo(srcRel, m, dstDirRel)
 }
 
 func copyPathTo(srcFull, dstFull string, srcInfo os.FileInfo, depth int, stats *copyStats, strict bool) error {
@@ -290,55 +235,7 @@ func copyRegularFile(srcFull, dstFull string, srcInfo os.FileInfo, stats *copySt
 // It rejects moving a directory into itself, moving into the same parent, or name collisions.
 // Falls back to Copy + RemoveAll when crossing filesystems (EXDEV).
 func (m *Manager) Move(srcRel, dstDirRel string) (Entry, error) {
-	srcFull, srcNorm, srcInfo, err := m.resolveExistingItem(srcRel)
-	if err != nil {
-		return Entry{}, err
-	}
-	_, dstDirNorm, err := m.resolveExistingDir(dstDirRel)
-	if err != nil {
-		return Entry{}, err
-	}
-	if srcInfo.IsDir() && isWithinOrEqual(dstDirNorm, srcNorm) {
-		return Entry{}, errors.New("klasör kendi içine taşınamaz")
-	}
-	if parentRelOf(srcNorm) == dstDirNorm {
-		return Entry{}, errors.New("öğe zaten hedef klasörde")
-	}
-
-	base := path.Base(srcNorm)
-	targetRel := base
-	if dstDirNorm != "" {
-		targetRel = dstDirNorm + "/" + base
-	}
-	dstFull, dstNorm, err := m.Resolve(targetRel)
-	if err != nil {
-		return Entry{}, err
-	}
-	if _, err := os.Lstat(dstFull); err == nil {
-		return Entry{}, errors.New("hedefte aynı isimde öğe var")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Entry{}, err
-	}
-
-	if err := os.Rename(srcFull, dstFull); err != nil {
-		if !errors.Is(err, syscall.EXDEV) {
-			return Entry{}, err
-		}
-		stats := &copyStats{}
-		if cpErr := copyPathTo(srcFull, dstFull, srcInfo, 0, stats, true); cpErr != nil {
-			_ = os.RemoveAll(dstFull)
-			return Entry{}, cpErr
-		}
-		if rmErr := os.RemoveAll(srcFull); rmErr != nil {
-			return Entry{}, rmErr
-		}
-	}
-
-	fi, err := os.Stat(dstFull)
-	if err != nil {
-		return entryFromInfo(base, dstNorm, srcInfo), nil
-	}
-	return entryFromInfo(base, dstNorm, fi), nil
+	return m.MoveTo(srcRel, m, dstDirRel)
 }
 
 func isAbsWithinOrEqual(dirAbs, targetAbs string) bool {
@@ -643,9 +540,12 @@ func (m *Manager) ExtractZip(zipRel, dstDirRel string) (int, error) {
 		if perm == 0 {
 			perm = 0o644
 		}
-		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		if err != nil {
 			_ = rc.Close()
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
 			return extracted, err
 		}
 		n, cpErr := io.Copy(out, io.LimitReader(rc, remaining+1))
