@@ -258,6 +258,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/system", s.auth(false, s.handleSystem))
 	s.mux.HandleFunc("GET /api/system/update-check", s.admin(false, s.handleUpdateCheck))
+	s.mux.HandleFunc("POST /api/system/alcove-update/permissions", s.admin(true, s.handleAlcoveUpdatePermissions))
 	s.mux.HandleFunc("POST /api/system/alcove-update", s.admin(true, s.handleAlcoveUpdate))
 	s.mux.HandleFunc("GET /api/system/updates", s.admin(false, s.handleServerUpdates))
 	s.mux.HandleFunc("POST /api/system/upgrade", s.admin(true, s.handleSystemUpgrade))
@@ -523,13 +524,16 @@ const (
 )
 
 type updateCheckResult struct {
-	Current         string `json:"current"`
-	Latest          string `json:"latest"`
-	UpdateAvailable bool   `json:"update_available"`
-	PanelUpdate     bool   `json:"panel_update,omitempty"`
-	ReleaseURL      string `json:"release_url,omitempty"`
-	Error           string `json:"error,omitempty"`
-	CheckedAt       string `json:"checked_at,omitempty"`
+	Current            string `json:"current"`
+	Latest             string `json:"latest"`
+	UpdateAvailable    bool   `json:"update_available"`
+	PanelUpdate        bool   `json:"panel_update,omitempty"`
+	PanelUpdateBlock   string `json:"panel_update_block,omitempty"`
+	PanelUpdateDetail  string `json:"panel_update_detail,omitempty"`
+	PanelUpdateFixable bool   `json:"panel_update_fixable,omitempty"`
+	ReleaseURL         string `json:"release_url,omitempty"`
+	Error              string `json:"error,omitempty"`
+	CheckedAt          string `json:"checked_at,omitempty"`
 }
 
 func parseSemver(raw string) (nums []int, pre string, ok bool) {
@@ -759,13 +763,22 @@ func (s *Server) refreshUpdateCheck(ctx context.Context, force bool) updateCheck
 	if releaseURL != "" && !strings.HasPrefix(releaseURL, "https://") {
 		releaseURL = ""
 	}
+	marked := !gh.Draft && !gh.Prerelease && gh.TagName == "v"+latest && panelReleaseMarked(gh.Body)
+	pst := s.panelUpdateState(latest)
 	res := updateCheckResult{
 		Current:         config.Version,
 		Latest:          latest,
 		UpdateAvailable: isNewerVersion(latest, config.Version),
-		PanelUpdate:     !gh.Draft && !gh.Prerelease && gh.TagName == "v"+latest && panelReleaseMarked(gh.Body) && s.panelUpdateAvailable(latest),
+		PanelUpdate:     marked && pst.OK,
 		ReleaseURL:      releaseURL,
 		CheckedAt:       time.Now().UTC().Format(time.RFC3339),
+	}
+	if !marked {
+		res.PanelUpdateBlock = "release"
+	} else if !pst.OK {
+		res.PanelUpdateBlock = pst.Block
+		res.PanelUpdateDetail = pst.Detail
+		res.PanelUpdateFixable = pst.Fixable
 	}
 	s.updateMu.Lock()
 	s.updateCache = &res

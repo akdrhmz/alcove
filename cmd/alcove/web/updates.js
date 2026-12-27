@@ -1,6 +1,6 @@
-import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg224";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg224";
-import { icon } from "/icons.js?v=pkg224";
+import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg225";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg225";
+import { icon } from "/icons.js?v=pkg225";
 
 const SECTIONS = [
   ['alcove', 'Alcove', 'download'],
@@ -168,14 +168,31 @@ function renderAlcove(c) {
     return `<div class="upd-line upd-line-info">${icon('info', 16)}<span><strong class="mono">v${esc(current)}</strong> · ${esc(msg)}</span></div>`;
   }
   if (h.update_available) {
+    const fixable = !!h.panel_update_fixable;
+    const blockHint = {
+      binary: 'Bu kurulum standart kullanıcı kurulumu değil.',
+      exposed: 'Kurulum dizini başka bir kullanıcı klasörüne açık.',
+      service: 'Alcove kullanıcı servisi olarak çalışmıyor.',
+      health: 'Yerel sağlık adresi doğrulanamadı.',
+      release: 'Sürüm notu panelden güncellemeye izin vermiyor.',
+      demo: 'Demo modunda panelden güncelleme kapalı.',
+      source: 'Özel güncelleme kaynağı kullanılıyor.',
+      version: 'Bu sürüm aynı seriden bir yama değil.',
+    };
+    const copy = h.panel_update
+      ? 'Güncelleme yalnız Alcove servisini yeniden başlatır.'
+      : fixable
+        ? `Panelden güncelleme kapalı: ${h.panel_update_detail || 'kurulum dizini izinleri'} grup/diğer yazılabilir. Bu izin sorunu tek tıkla düzeltilebilir.`
+        : `${blockHint[h.panel_update_block] || 'Bu sürüm için elle güncelleme adımlarını sürüm notlarında bulabilirsin.'}`;
     return `<article class="upd-card upd-card-accent">
       <div class="upd-card-main">
         <div class="upd-card-title"><span class="upd-card-ic">${icon('download', 18)}</span><div><strong>Alcove</strong><span class="cell-sub">Yeni sürüm hazır</span></div></div>
         <div class="upd-version-line"><span class="mono">v${esc(current)}</span><span class="upd-arrow">${icon('arrowUp', 14)}</span><strong class="mono">v${esc(h.latest)}</strong></div>
-        <p class="upd-copy">${h.panel_update ? 'Güncelleme yalnız Alcove servisini yeniden başlatır.' : 'Bu sürüm için elle güncelleme adımlarını sürüm notlarında bulabilirsin.'}</p>
+        <p class="upd-copy">${esc(copy)}</p>
       </div>
       <div class="upd-card-actions">
         ${h.panel_update ? `<button type="button" class="btn btn-primary btn-sm" data-upd-alcove ${state.updateCenterAction ? 'disabled' : ''}>${icon('download', 14)} Alcove’u Güncelle</button>` : ''}
+        ${!h.panel_update && fixable ? `<button type="button" class="btn btn-primary btn-sm" data-upd-alcove-fix ${state.updateCenterAction ? 'disabled' : ''}>${icon('settings', 14)} Sorunu Düzelt</button>` : ''}
         ${h.release_url ? `<a class="btn ${h.panel_update ? '' : 'btn-primary'} btn-sm" href="${esc(h.release_url)}" target="_blank" rel="noopener noreferrer">${icon('external', 14)} Sürüm Notları</a>` : ''}
       </div>
     </article>`;
@@ -398,6 +415,24 @@ export function renderUpdateCenterWindow() {
   </div>`;
 }
 
+async function fixAlcovePermissions() {
+  const version = state.updateCenter?.alcove?.latest;
+  if (!version || state.updateCenterAction) return;
+  state.updateCenterAction = 'alcove-fix';
+  render();
+  let res = null;
+  try {
+    res = await api('/api/system/alcove-update/permissions', { method: 'POST', body: { version } });
+    if (res?.panel_update) toast('İzinler düzeltildi; Alcove’u Güncelle düğmesi hazır');
+    else toast(`İzinler düzeltildi ama başka bir engel kaldı: ${res?.panel_update_detail || res?.panel_update_block || 'bilinmiyor'}`, 'err');
+  } catch (err) {
+    toast(err.message || 'İzinler düzeltilemedi', 'err');
+  } finally {
+    state.updateCenterAction = '';
+  }
+  await loadUpdateCenter(true);
+}
+
 function openAlcoveUpdateModal(version) {
   if (!version || state.updateCenterAction) return;
   showModal('Alcove’u Güncelle',
@@ -518,6 +553,10 @@ export function bindUpdateCenterEvents() {
     }
     if (e.target.closest('[data-upd-alcove]')) {
       openAlcoveUpdateModal(state.updateCenter?.alcove?.latest);
+      return;
+    }
+    if (e.target.closest('[data-upd-alcove-fix]')) {
+      fixAlcovePermissions();
       return;
     }
     const sysBtn = e.target.closest('[data-upd-system]');

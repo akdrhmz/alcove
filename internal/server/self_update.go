@@ -53,33 +53,63 @@ func updateAssetName(arch, arm string) string {
 	return ""
 }
 
-func panelBinary() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) || os.Geteuid() == 0 {
-		return "", errors.New("kullanıcı kurulumu algılanamadı")
+// panelBinaryCheck inspects the standard user install layout for the running
+// executable. Paths that only need their group/other write bits removed are
+// returned in fixDirs; other problems are not safe to repair automatically.
+func panelBinaryCheck(home, exe string) (path string, fixDirs []string, detail string, ok bool) {
+	if !filepath.IsAbs(home) || os.Geteuid() == 0 {
+		return "", nil, "kullanıcı kurulumu algılanamadı", false
 	}
 	p := filepath.Join(home, ".local", "bin", "alcove")
-	exe, err := os.Executable()
-	if err != nil || exe != p {
-		return "", errors.New("standart kullanıcı ikilisi bulunamadı")
+	if exe != p {
+		return "", nil, "standart kullanıcı ikilisi bulunamadı", false
 	}
 	for _, dir := range []string{home, filepath.Join(home, ".local"), filepath.Dir(p)} {
 		d, err := os.Lstat(dir)
-		if err != nil || !d.IsDir() || !updateOwnerOK(d) {
-			return "", errors.New("kurulum dizini güvenli değil")
+		if err != nil || !d.IsDir() || !sameOwner(d) {
+			return "", nil, "kurulum dizini güvenli değil", false
+		}
+		if d.Mode().Perm()&0022 != 0 {
+			fixDirs = append(fixDirs, dir)
 		}
 	}
 	resolved, err := filepath.EvalSymlinks(p)
 	st, statErr := os.Lstat(p)
-	if err != nil || resolved != p || statErr != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0100 == 0 || !updateOwnerOK(st) {
-		return "", errors.New("kurulum ikilisi güvenli değil")
+	if err != nil || resolved != p || statErr != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0100 == 0 || !sameOwner(st) {
+		return "", nil, "kurulum ikilisi güvenli değil", false
+	}
+	if st.Mode().Perm()&0022 != 0 {
+		fixDirs = append(fixDirs, p)
+	}
+	return p, fixDirs, "", true
+}
+
+func panelBinary() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", errors.New("kullanıcı kurulumu algılanamadı")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", errors.New("standart kullanıcı ikilisi bulunamadı")
+	}
+	p, fixDirs, detail, ok := panelBinaryCheck(home, exe)
+	if !ok {
+		return "", errors.New(detail)
+	}
+	if len(fixDirs) > 0 {
+		return "", errors.New("kurulum izinleri güvenli değil")
 	}
 	return p, nil
 }
 
-func updateOwnerOK(st os.FileInfo) bool {
+func sameOwner(st os.FileInfo) bool {
 	sys, ok := st.Sys().(*syscall.Stat_t)
-	return ok && sys.Uid == uint32(os.Geteuid()) && st.Mode().Perm()&0022 == 0
+	return ok && sys.Uid == uint32(os.Geteuid())
+}
+
+func updateOwnerOK(st os.FileInfo) bool {
+	return sameOwner(st) && st.Mode().Perm()&0022 == 0
 }
 
 func localHealthURL(listen string) string {
@@ -111,16 +141,126 @@ func localHealthURL(listen string) string {
 	return "http://" + net.JoinHostPort(host, port) + "/healthz"
 }
 
-func (s *Server) panelUpdateAvailable(next string) bool {
-	if s.cfg.DemoMode || s.updateURL != "" && s.updateURL != defaultUpdateAPIURL || !eligiblePatch(config.Version, next) {
-		return false
+// panelUpdateStatus explains why the panel update path is usable or blocked.
+// Fixable is true only when the sole blocker is group/other write bits on the
+// user install layout.
+type panelUpdateStatus struct {
+	OK      bool
+	Block   string
+	Fixable bool
+	Detail  string
+	FixDirs []string
+}
+
+func (s *Server) panelUpdateState(next string) panelUpdateStatus {
+	if s.cfg.DemoMode {
+		return panelUpdateStatus{Block: "demo"}
 	}
-	p, err := panelBinary()
-	if err != nil || s.store == nil || s.updateDirExposed(filepath.Dir(p)) {
-		return false
+	if s.updateURL != "" && s.updateURL != defaultUpdateAPIURL {
+		return panelUpdateStatus{Block: "source"}
+	}
+	if !eligiblePatch(config.Version, next) {
+		return panelUpdateStatus{Block: "version"}
+	}
+	home, herr := os.UserHomeDir()
+	exe, eerr := os.Executable()
+	if herr != nil || eerr != nil {
+		return panelUpdateStatus{Block: "binary", Detail: "kullanıcı kurulumu algılanamadı"}
+	}
+	p, fix, detail, ok := panelBinaryCheck(home, exe)
+	if !ok {
+		return panelUpdateStatus{Block: "binary", Detail: detail}
+	}
+	if len(fix) > 0 {
+		shown := make([]string, 0, len(fix))
+		for _, f := range fix {
+			label := strings.TrimPrefix(f, home)
+			switch {
+			case label == "":
+				label = "~"
+			case strings.HasPrefix(label, "/"):
+				label = "~" + label
+			}
+			if fi, err := os.Lstat(f); err == nil && !fi.IsDir() {
+				label += " (dosya)"
+			}
+			shown = append(shown, label)
+		}
+		return panelUpdateStatus{
+			Block:   "permissions",
+			Fixable: true,
+			Detail:  strings.Join(shown, ", "),
+			FixDirs: fix,
+		}
+	}
+	if s.store == nil || s.updateDirExposed(filepath.Dir(p)) {
+		return panelUpdateStatus{Block: "exposed"}
 	}
 	cg, err := os.ReadFile("/proc/self/cgroup")
-	return err == nil && strings.Contains(string(cg), "/user.slice/") && strings.HasSuffix(strings.TrimSpace(string(cg)), "/"+alcoveUnit) && localHealthURL(s.cfg.Listen) != ""
+	if err != nil || !strings.Contains(string(cg), "/user.slice/") || !strings.HasSuffix(strings.TrimSpace(string(cg)), "/"+alcoveUnit) {
+		return panelUpdateStatus{Block: "service"}
+	}
+	if localHealthURL(s.cfg.Listen) == "" {
+		return panelUpdateStatus{Block: "health"}
+	}
+	return panelUpdateStatus{OK: true}
+}
+
+func (s *Server) panelUpdateAvailable(next string) bool {
+	return s.panelUpdateState(next).OK
+}
+
+// fixPanelPermissions removes group/other write bits from the user install
+// layout paths reported as fixable by panelUpdateState.
+func (s *Server) fixPanelPermissions(next string) ([]string, panelUpdateStatus, error) {
+	st := s.panelUpdateState(next)
+	if !st.Fixable {
+		return nil, st, errors.New("otomatik düzeltilebilecek izin sorunu yok")
+	}
+	fixed := make([]string, 0, len(st.FixDirs))
+	for _, p := range st.FixDirs {
+		fi, err := os.Lstat(p)
+		if err != nil || (!fi.Mode().IsRegular() && !fi.IsDir()) || !sameOwner(fi) {
+			return fixed, s.panelUpdateState(next), errors.New("izin düzeltilecek yol güvenli değil")
+		}
+		if err := os.Chmod(p, fi.Mode().Perm()&^0o022); err != nil {
+			return fixed, s.panelUpdateState(next), err
+		}
+		fixed = append(fixed, p)
+	}
+	return fixed, s.panelUpdateState(next), nil
+}
+
+func (s *Server) handleAlcoveUpdatePermissions(w http.ResponseWriter, r *http.Request, _ store.Session) {
+	var body struct {
+		Version string `json:"version"`
+	}
+	if err := decodeJSON(w, r, &body, 4<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "izin isteği okunamadı")
+		return
+	}
+	if !eligiblePatch(config.Version, body.Version) {
+		writeErr(w, http.StatusBadRequest, "geçersiz sürüm")
+		return
+	}
+	st := s.panelUpdateState(body.Version)
+	if !st.Fixable {
+		writeErr(w, http.StatusConflict, "otomatik düzeltilebilecek bir izin sorunu yok")
+		return
+	}
+	fixed, after, err := s.fixPanelPermissions(body.Version)
+	if err != nil {
+		writeErr(w, http.StatusConflict, "izinler düzeltilemedi: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                   true,
+		"fixed":                fixed,
+		"panel_update":         after.OK,
+		"panel_update_block":   after.Block,
+		"panel_update_detail":  after.Detail,
+		"panel_update_fixable": after.Fixable,
+	})
 }
 
 func (s *Server) updateDirExposed(dir string) bool {

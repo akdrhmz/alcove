@@ -2,6 +2,12 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.56 — 28 Aralık 2026
+
+- **Panelden güncelleme engeli görünür oldu:** Bir sürüm varken panelden güncelleme kullanılamıyorsa artık nedeni yazılıyor. Engel kurulum dizini izinlerinden kaynaklanıyorsa "Sorunu Düzelt" düğmesiyle grup/diğer yazma izinleri tek tıkla kaldırılıyor ve "Alcove'u Güncelle" düğmesi açılıyor.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.55 — 28 Aralık 2026
 
 - **Parçalı ve sürdürülebilir yükleme:** Dosya ve bulut yüklemeleri parça parça ilerler; bağlantı kopsa bile kaldığı yerden devam eder. Bulut yüklemeleri birleştirme sonrası arka planda gönderilir.
