@@ -1,11 +1,11 @@
-import { api, choiceDialog, closeModal, confirmDialog, copyText, dropLocalSession, pollJobsNow, promptDialog, render, showModal, startFastJobPoll, toast, trimLocalJobs, updateJobsUI } from "./app.js?v=pkg221";
-import { deleteCloudRemote, openAddCloudModal, openCloudManagerModal, openEditCloudModal, openOpenlistVisibilityModal, renameCloudRemote } from "./cloud.js?v=pkg221";
-import { openCtxMenu, openWin, stopPolling } from "./desktop.js?v=pkg221";
-import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg221";
-import { persistPrefs } from "./settings.js?v=pkg221";
-import { esc, fmtBytes, fmtDate, fmtRate, isWinVisible, meterCls, runtime, state, t, uiLocale } from "./state.js?v=pkg221";
-import { fileVisualIcon, icon } from "/icons.js?v=pkg221";
-import { qrSVG } from "/qr.js?v=pkg221";
+import { api, choiceDialog, closeModal, confirmDialog, copyText, dropLocalSession, pollJobsNow, promptDialog, render, showModal, startFastJobPoll, toast, trimLocalJobs, updateJobsUI } from "./app.js?v=pkg224";
+import { deleteCloudRemote, openAddCloudModal, openCloudManagerModal, openEditCloudModal, openOpenlistVisibilityModal, renameCloudRemote } from "./cloud.js?v=pkg224";
+import { openCtxMenu, openWin, stopPolling } from "./desktop.js?v=pkg224";
+import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg224";
+import { persistPrefs } from "./settings.js?v=pkg224";
+import { esc, fmtBytes, fmtDate, fmtRate, isWinVisible, meterCls, runtime, state, t, uiLocale } from "./state.js?v=pkg224";
+import { fileVisualIcon, icon } from "/icons.js?v=pkg224";
+import { qrSVG } from "/qr.js?v=pkg224";
 
 function toggleFilesView() {
   const view = state.filesView === 'grid' ? 'list' : 'grid';
@@ -762,12 +762,71 @@ async function extractZipFile(relPath, destDir) {
   }
 }
 
+const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+const UPLOAD_MAX_BYTES = 256 * 1024 * 1024;
+const UPLOAD_RETRY_MS = 3000;
+
+function uploadWait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// putUploadChunk: tek parçayı XHR ile yükler (ilerleme için upload.onprogress).
+function putUploadChunk(url, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (state.csrf) xhr.setRequestHeader('X-CSRF-Token', state.csrf);
+    xhr.upload.onprogress = (ev) => onProgress?.(ev.loaded);
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) { resolve(data); return; }
+      const err = new Error(data.error || `HTTP ${xhr.status}`);
+      err.status = xhr.status;
+      err.data = data;
+      err.offset = typeof data.offset === 'number' ? data.offset : undefined;
+      reject(err);
+    };
+    xhr.onerror = () => { const err = new Error('Yükleme bağlantısı kesildi'); err.network = true; reject(err); };
+    xhr.onabort = () => { const err = new Error('Yükleme iptal edildi'); err.aborted = true; reject(err); };
+    xhr.send(blob);
+  });
+}
+
+// Bulut yüklemeleri parçalar birleştikten sonra sunucuda arka plan işi olarak
+// sürer; iş bitince listeyi tazele ve bildir.
+function watchCloudUploadJob(jobId, remote, targetPath) {
+  (async () => {
+    for (let tries = 0; tries < 1440; tries++) {
+      await uploadWait(2500);
+      let jobs = [];
+      try { jobs = (await api('/api/jobs')).items || []; } catch { continue; }
+      const job = jobs.find((j) => j.id === jobId);
+      if (!job || job.status === 'running') continue;
+      if (job.status === 'error') {
+        toast(`Buluta yüklenemedi: ${job.error || 'bilinmeyen hata'}`, 'err');
+        return;
+      }
+      toast('Buluta yüklendi');
+      if (isCloudFiles() && state.filesSource.remote === remote && (state.filesPath || '') === (targetPath || '')) {
+        loadCloudFiles(remote, state.filesPath, state.filesSource.remoteType);
+      }
+      return;
+    }
+  })();
+}
+
+// uploadWithProgress: parçalı ve devam ettirilebilir yükleme. Telefon ekranı
+// kapanınca bağlantı kopsa bile sunucudaki yükleme oturumu korunur; istemci
+// yeniden bağlandığında istek kaldığı ofsetten sürer.
 function uploadWithProgress(fileList, targetPath, cloudRemote = '', mount = '', resolution = '') {
-  const files = Array.from(fileList || []);
+  const files = Array.from(fileList || []).filter((f) => f && f.name);
   if (files.length === 0) return;
+  const isCloud = !!cloudRemote;
   const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
   const startMs = Date.now();
-  const isCloud = !!cloudRemote;
   const job = {
     id: `local-${startMs}-${Math.random().toString(36).slice(2, 7)}`,
     kind: isCloud ? 'cloud-upload' : 'upload',
@@ -788,85 +847,18 @@ function uploadWithProgress(fileList, targetPath, cloudRemote = '', mount = '', 
   trimLocalJobs();
   updateJobsUI();
 
-  const fd = new FormData();
-  for (const f of files) fd.append('files', f, f.name);
+  const base = isCloud ? '/api/cloud/upload' : '/api/files/upload';
+  const targetQuery = isCloud
+    ? `remote=${encodeURIComponent(cloudRemote)}&path=${encodeURIComponent(targetPath || '')}`
+    : `path=${encodeURIComponent(targetPath || '')}${mountQuery(mount)}`;
+  let conflict = resolution || '';
 
-  const xhr = new XMLHttpRequest();
-  const conflictQuery = resolution === 'overwrite' ? '&conflict=overwrite'
-    : resolution === 'skip' ? '&conflict=skip'
-      : resolution === 'rename' ? '&conflict=rename' : '';
-  const endpoint = isCloud
-    ? `/api/cloud/upload?remote=${encodeURIComponent(cloudRemote)}&path=${encodeURIComponent(targetPath || '')}${conflictQuery}`
-    : `/api/files/upload?path=${encodeURIComponent(targetPath || '')}${mountQuery(mount)}${conflictQuery}`;
-  xhr.open('POST', endpoint);
-  xhr.withCredentials = true;
-  if (state.csrf) xhr.setRequestHeader('X-CSRF-Token', state.csrf);
-
-  let lastPaint = 0;
-  xhr.upload.onprogress = (ev) => {
-    const now = Date.now();
-    const pct = ev.lengthComputable && ev.total > 0 ? Math.min(100, Math.round((ev.loaded / ev.total) * 100)) : -1;
-    const elapsedSec = Math.max(0.1, (now - startMs) / 1000);
-    const rate = ev.loaded / elapsedSec;
-    job.progress = pct;
-    job.detail = ev.lengthComputable && ev.total > 0
-      ? `${fmtBytes(ev.loaded)} / ${fmtBytes(ev.total)} · ${fmtRate(rate)}`
-      : `${fmtBytes(ev.loaded)} · ${fmtRate(rate)}`;
-    if (now - lastPaint >= 150 || pct >= 100) {
-      lastPaint = now;
-      updateJobsUI();
-    }
-  };
-
-  xhr.onload = async () => {
-    let data = {};
-    try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
-    job.finished_at = new Date().toISOString();
-    job.progress = 100;
-    if (xhr.status >= 200 && xhr.status < 300) {
-      const skipped = Array.isArray(data.skipped) ? data.skipped : [];
-      const uploadedCount = Array.isArray(data.items) ? data.items.length : files.length;
-      job.status = 'done';
-      job.detail = skipped.length
-        ? `${uploadedCount} yüklendi${uploadedCount ? ' · ' : ''}${skipped.length} atlandı`
-        : `${fmtBytes(totalBytes)} yüklendi`;
-      updateJobsUI();
-      if (!uploadedCount && skipped.length) toast(`${skipped.length} dosya zaten vardı, atlandı`);
-      else toast(`${uploadedCount} dosya ${isCloud ? 'buluta ' : ''}yüklendi${skipped.length ? `, ${skipped.length} atlandı` : ''}`);
-      if (isCloud) {
-        if (isCloudFiles() && state.filesSource.remote === cloudRemote) {
-          loadCloudFiles(cloudRemote, state.filesPath, state.filesSource.remoteType);
-        }
-      } else if (!isCloudFiles() && activeMount() === (mount || '')) {
-        loadFiles(state.filesPath);
-      }
-      return;
-    }
-    if (xhr.status === 409 && !resolution && Array.isArray(data.conflicts) && data.conflicts.length) {
-      const names = data.conflicts.join('\n');
-      const choice = await choiceDialog(`Bu dosyalar zaten var:\n${names}\n\nNe yapılsın?`, [
-        { label: 'Üzerine Yaz', value: 'overwrite', primary: true },
-        { label: 'Atla', value: 'skip' },
-        { label: 'Yeniden Adlandır', value: 'rename' },
-      ], { title: 'Dosyalar zaten mevcut', icon: 'upload' });
-      if (choice) {
-        state.localJobs = state.localJobs.filter((j) => j.id !== job.id);
-        updateJobsUI();
-        uploadWithProgress(files, targetPath, cloudRemote, mount, choice);
-        return;
-      }
-    }
-    job.status = 'error';
-    job.error = data.error || `HTTP ${xhr.status}`;
-    if (xhr.status === 401 && state.authenticated) {
-      dropLocalSession();
-      return;
-    }
+  const setProgress = (bytes) => {
+    job.progress = totalBytes > 0 ? Math.min(99, Math.round((bytes / totalBytes) * 100)) : 0;
+    job.detail = `${fmtBytes(bytes)} / ${fmtBytes(totalBytes)}`;
     updateJobsUI();
-    toast(job.error, 'err');
   };
-
-  const fail = (msg) => {
+  const failJob = (msg) => {
     job.status = 'error';
     job.progress = 100;
     job.error = msg;
@@ -874,9 +866,114 @@ function uploadWithProgress(fileList, targetPath, cloudRemote = '', mount = '', 
     updateJobsUI();
     toast(msg, 'err');
   };
-  xhr.onerror = () => fail('Yükleme bağlantısı kesildi');
-  xhr.onabort = () => fail('Yükleme iptal edildi');
-  xhr.send(fd);
+
+  (async () => {
+    let doneBytes = 0;
+    let uploadedCount = 0;
+    const skipped = [];
+    const cloudJobs = [];
+    try {
+      for (const file of files) {
+        if (file.size > UPLOAD_MAX_BYTES) throw new Error(`${file.name}: 256 MB sınırını aşıyor`);
+        const init = await api(`${base}/init?${targetQuery}&name=${encodeURIComponent(file.name)}&size=${file.size}`, { method: 'POST' });
+        const id = init.id;
+        const size = Number(init.size ?? file.size);
+        let offset = Number(init.offset) || 0;
+        setProgress(doneBytes + offset);
+        while (offset < size) {
+          const end = Math.min(offset + UPLOAD_CHUNK_BYTES, size);
+          const blob = file.slice(offset, end);
+          try {
+            const res = await putUploadChunk(`${base}/chunk?id=${encodeURIComponent(id)}&offset=${offset}`, blob, (loaded) => setProgress(doneBytes + offset + Math.min(loaded, blob.size)));
+            offset = Number(res.offset) || end;
+            setProgress(doneBytes + offset);
+          } catch (err) {
+            if (err.aborted) throw err;
+            if (!state.authenticated || state.locked) throw err;
+            if (err.status === 409 && Number.isFinite(err.offset)) { offset = err.offset; continue; }
+            if (err.status && err.status < 500 && err.status !== 408 && err.status !== 429) throw err;
+            // Ağ koptu / ekran kapandı: sunucudaki oturum duruyor, kaldığı yerden devam et.
+            job.detail = `Bağlantı bekleniyor · ${fmtBytes(doneBytes + offset)} / ${fmtBytes(totalBytes)}`;
+            updateJobsUI();
+            await uploadWait(UPLOAD_RETRY_MS);
+            if (!state.authenticated || state.locked) throw err;
+            try {
+              const st = await api(`${base}/status?id=${encodeURIComponent(id)}`);
+              offset = Number(st.offset) || offset;
+            } catch { /* sonraki turda tekrar dene */ }
+          }
+        }
+        // Tamamla; isim çakışırsa kullanıcıya sor.
+        let res = null;
+        for (;;) {
+          try {
+            res = await api(`${base}/complete?id=${encodeURIComponent(id)}${conflict ? `&conflict=${conflict}` : ''}`, { method: 'POST' });
+            break;
+          } catch (err) {
+            if (err.status === 409 && Array.isArray(err.data?.conflicts) && err.data.conflicts.length && !conflict) {
+              const names = err.data.conflicts.join('\n');
+              const choice = await choiceDialog(`Bu dosyalar zaten var:\n${names}\n\nNe yapılsın?`, [
+                { label: 'Üzerine Yaz', value: 'overwrite', primary: true },
+                { label: 'Atla', value: 'skip' },
+                { label: 'Yeniden Adlandır', value: 'rename' },
+              ], { title: 'Dosyalar zaten mevcut', icon: 'upload' });
+              if (choice) { conflict = choice; continue; }
+              try { await api(`${base}?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch {}
+              throw new Error('İsim çakışması: yükleme iptal edildi');
+            }
+            // Yanıt kaybolduysa (sunucu tamamlamış olabilir) durum sorgusuyla karar ver.
+            if (!err.status || err.status >= 500) {
+              await uploadWait(UPLOAD_RETRY_MS);
+              try {
+                await api(`${base}/status?id=${encodeURIComponent(id)}`);
+                continue;
+              } catch {
+                res = { ok: true, items: [], skipped: [] };
+                break;
+              }
+            }
+            throw err;
+          }
+        }
+        if (isCloud && res?.uploading) {
+          cloudJobs.push({ job_id: res.job_id, remote: cloudRemote });
+          uploadedCount += 1;
+        } else if (Array.isArray(res?.skipped) && res.skipped.length) {
+          skipped.push(...res.skipped);
+        } else {
+          uploadedCount += 1;
+        }
+        doneBytes += size;
+        setProgress(doneBytes);
+      }
+      job.status = 'done';
+      job.finished_at = new Date().toISOString();
+      job.progress = 100;
+      if (isCloud && cloudJobs.length) {
+        job.detail = `${uploadedCount} dosya sunucuya alındı — buluta yükleniyor`;
+        updateJobsUI();
+        toast(`${uploadedCount} dosya sunucuya alındı, buluta yükleniyor`);
+        startFastJobPoll();
+        for (const cj of cloudJobs) watchCloudUploadJob(cj.job_id, cj.remote, targetPath);
+      } else {
+        job.detail = skipped.length
+          ? `${uploadedCount} yüklendi${uploadedCount ? ' · ' : ''}${skipped.length} atlandı`
+          : `${fmtBytes(totalBytes)} yüklendi`;
+        updateJobsUI();
+        if (!uploadedCount && skipped.length) toast(`${skipped.length} dosya zaten vardı, atlandı`);
+        else toast(`${uploadedCount} dosya ${isCloud ? 'buluta ' : ''}yüklendi${skipped.length ? `, ${skipped.length} atlandı` : ''}`);
+        if (isCloud) {
+          if (isCloudFiles() && state.filesSource.remote === cloudRemote) {
+            loadCloudFiles(cloudRemote, state.filesPath, state.filesSource.remoteType);
+          }
+        } else if (!isCloudFiles() && activeMount() === (mount || '')) {
+          loadFiles(state.filesPath);
+        }
+      }
+    } catch (err) {
+      failJob(err?.message || 'yükleme başarısız');
+    }
+  })();
 }
 
 // ---- Window 2: Built-in Web File Manager ("Dosyalar" — Dolphin + Cloud) ----

@@ -4,7 +4,7 @@
 
 [Kurulum](docs/INSTALL.md) · [Sorun giderme](docs/TROUBLESHOOTING.md) · [Güvenlik](docs/SECURITY.md) · [Yedekleme](docs/BACKUP.md) · [SSS](docs/FAQ.md) · [Katkı](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
-> **Sürüm:** `v0.1.54` (ön sürüm serisi) · **Lisans:** [AGPL-3.0-or-later](./LICENSE) · **Mimari:** Saf Go 1.26.12 standart kütüphanesi (`0` harici Go paketi, `0` npm bağımlılığı, derleme adımı yok) · **İkili boyutu:** ~15 MB (`CGO_ENABLED=0`, gömülü `xterm.js` + `noVNC` dahil)
+> **Sürüm:** `v0.1.55` (ön sürüm serisi) · **Lisans:** [AGPL-3.0-or-later](./LICENSE) · **Mimari:** Saf Go 1.26.12 standart kütüphanesi (`0` harici Go paketi, `0` npm bağımlılığı, derleme adımı yok) · **İkili boyutu:** ~15 MB (`CGO_ENABLED=0`, gömülü `xterm.js` + `noVNC` dahil)
 
 ---
 

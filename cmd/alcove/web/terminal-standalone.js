@@ -8,6 +8,20 @@ let term = null;
 let fitAddon = null;
 let ws = null;
 let keepaliveTimer = null;
+let reconnectTimer = null;
+let replacedByOther = false;
+let autoSuppressed = false;
+
+const sessionKey = `alcove_term_session:${target}`;
+function loadSessionId() {
+  try { return localStorage.getItem(sessionKey) || ''; } catch { return ''; }
+}
+function saveSessionId(id) {
+  try {
+    if (id) localStorage.setItem(sessionKey, id);
+    else localStorage.removeItem(sessionKey);
+  } catch {}
+}
 
 const $title = document.getElementById('title');
 const $status = document.getElementById('status');
@@ -95,10 +109,26 @@ function closeSocket() {
   try { old.onclose = null; old.onerror = null; old.onmessage = null; old.close(); } catch {}
 }
 
+function clearReconnect() {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+}
+
+function scheduleReconnect(delay = 2500) {
+  if (reconnectTimer || autoSuppressed) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (document.visibilityState !== 'visible' || ws || autoSuppressed) return;
+    connect();
+  }, delay);
+}
+
 function connect() {
   closeSocket();
+  clearReconnect();
   ensureTerminal();
   fit();
+  const resumeId = loadSessionId();
+  if (resumeId) term.reset();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const q = new URLSearchParams({
     target,
@@ -106,8 +136,10 @@ function connect() {
     cols: String(term.cols || 100),
     rows: String(term.rows || 30),
   });
+  if (resumeId) q.set('session', resumeId);
   setStatus('warn', 'Bağlanıyor…');
   let opened = false;
+  replacedByOther = false;
   try {
     const sock = new WebSocket(`${proto}//${location.host}/api/terminal/ws?${q}`);
     sock.binaryType = 'arraybuffer';
@@ -125,8 +157,15 @@ function connect() {
     };
     sock.onmessage = (ev) => {
       if (ws !== sock) return;
-      if (typeof ev.data === 'string') term.write(ev.data);
-      else term.write(new Uint8Array(ev.data));
+      if (typeof ev.data === 'string') {
+        let msg = null;
+        try { msg = JSON.parse(ev.data); } catch { msg = null; }
+        if (msg && msg.type === 'session') { if (msg.id) saveSessionId(msg.id); return; }
+        if (msg && msg.type === 'detached') { if (msg.reason === 'replaced') replacedByOther = true; return; }
+        term.write(ev.data);
+        return;
+      }
+      term.write(new Uint8Array(ev.data));
     };
     sock.onerror = () => {
       if (ws !== sock) return;
@@ -138,13 +177,26 @@ function connect() {
       if (ws !== sock) return;
       stopKeepalive();
       ws = null;
-      setStatus('', 'Oturum kapandı');
-      if (opened) term.write('\r\n\x1b[90m[Oturum kapandı — "Yeniden Bağlan" ile yeni kabuk açabilirsin]\x1b[0m\r\n');
+      const replaced = replacedByOther;
+      replacedByOther = false;
+      if (replaced) autoSuppressed = true;
+      setStatus('', replaced ? 'Başka pencerede devralındı' : 'Bağlantı koptu');
+      if (opened) {
+        term.write(replaced
+          ? '\r\n\x1b[90m[Oturum başka pencerede devralındı]\x1b[0m\r\n'
+          : '\r\n\x1b[90m[Bağlantı koptu — kaldığın yerden devam etmek için Yeniden Bağlan]\x1b[0m\r\n');
+      }
+      if (opened && !replaced) scheduleReconnect();
     };
   } catch (err) {
     setStatus('err', err?.message || 'Bağlantı kurulamadı');
   }
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !ws && !autoSuppressed) connect();
+});
+window.addEventListener('online', () => { if (!ws && !autoSuppressed) connect(); });
 
 document.getElementById('btn-font-dec').addEventListener('click', () => {
   fontSize = Math.max(10, fontSize - 1);
@@ -166,6 +218,7 @@ function sockResize() {
   }
 }
 document.getElementById('btn-reconnect').addEventListener('click', () => {
+  autoSuppressed = false;
   term?.reset();
   connect();
 });

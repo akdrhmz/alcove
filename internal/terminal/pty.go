@@ -1,12 +1,16 @@
 package terminal
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,11 +28,15 @@ const (
 	ioctlTIOCSPTLCK = 0x40045431
 	ioctlTIOCSWINSZ = 0x5414
 
-	maxPTYSessions  = 16
-	ptyWriteTimeout = 10 * time.Second
-	ptyReadTimeout  = 90 * time.Second
-	ptyPingInterval = 20 * time.Second
+	maxPTYSessions     = 16
+	ptyWriteTimeout    = 10 * time.Second
+	ptyReadTimeout     = 90 * time.Second
+	ptyPingInterval    = 20 * time.Second
+	ptyScrollbackBytes = 256 << 10
+	ptyIdleTTL         = 30 * time.Minute
 )
+
+var ptySessionIDRe = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func validSSHParam(s string) bool {
 	if s == "" || strings.HasPrefix(s, "-") {
@@ -111,6 +119,193 @@ func buildPTYEnv(base []string) []string {
 	return out
 }
 
+// WSAuth links a PTY session to an authenticated browser session so a session
+// id alone cannot take over another user's shell, and lock/logout still tears
+// the shell down.
+type WSAuth struct {
+	Owner string
+	Valid func() bool
+}
+
+type ptyConn struct {
+	nc      net.Conn
+	writeMu sync.Mutex
+}
+
+func (c *ptyConn) send(opcode byte, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.nc.SetWriteDeadline(time.Now().Add(ptyWriteTimeout)); err != nil {
+		return err
+	}
+	return ws.WriteFrame(c.nc, opcode, payload)
+}
+
+// ptySession is a shell that outlives individual WebSocket connections. A
+// detached session keeps its shell running and buffers recent output so a
+// reconnecting browser resumes exactly where it left off.
+type ptySession struct {
+	id        string
+	owner     string
+	target    string
+	ptmx      *os.File
+	cmd       *exec.Cmd
+	valid     func() bool
+	runner    *Runner
+	createdAt time.Time
+	lastSeen  atomic.Int64
+	waited    atomic.Bool
+	ended     atomic.Bool
+
+	mu     sync.Mutex
+	conn   *ptyConn
+	out    []byte
+	closed bool
+}
+
+func newPTYSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// pushOut buffers PTY output (bounded scrollback) and forwards it to the
+// attached client, if any.
+func (s *ptySession) pushOut(chunk []byte) {
+	if len(chunk) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.out = append(s.out, chunk...)
+	if len(s.out) > ptyScrollbackBytes {
+		cut := len(s.out) - ptyScrollbackBytes
+		s.out = append([]byte(nil), s.out[cut:]...)
+	}
+	if s.conn != nil {
+		if err := s.conn.send(0x2, chunk); err != nil {
+			_ = s.conn.nc.Close()
+			s.conn = nil
+			s.lastSeen.Store(time.Now().UnixNano())
+		}
+	}
+}
+
+// attach sends the session control frame, replays buffered output, then binds
+// the connection. An older attachment (another tab/window) is detached first.
+func (s *ptySession) attach(conn *ptyConn, cols, rows uint16, resumed bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if old := s.conn; old != nil && old != conn {
+		_ = old.send(0x1, []byte(`{"type":"detached","reason":"replaced"}`))
+		_ = old.nc.Close()
+	}
+	idMsg, _ := json.Marshal(map[string]any{"type": "session", "id": s.id, "target": s.target, "resumed": resumed})
+	if err := conn.send(0x1, idMsg); err != nil {
+		return false
+	}
+	if len(s.out) > 0 {
+		if err := conn.send(0x2, append([]byte(nil), s.out...)); err != nil {
+			return false
+		}
+	}
+	s.conn = conn
+	s.lastSeen.Store(time.Now().UnixNano())
+	if cols >= 20 && rows >= 5 {
+		setPTYSize(s.ptmx, cols, rows)
+	}
+	return true
+}
+
+func (s *ptySession) detach(conn *ptyConn) {
+	s.mu.Lock()
+	if s.conn == conn {
+		s.conn = nil
+		s.lastSeen.Store(time.Now().UnixNano())
+	}
+	s.mu.Unlock()
+	_ = conn.nc.Close()
+}
+
+func (s *ptySession) close() {
+	if !s.ended.CompareAndSwap(false, true) {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	conn := s.conn
+	s.conn = nil
+	s.mu.Unlock()
+	if conn != nil {
+		_ = conn.send(0x8, nil)
+		_ = conn.nc.Close()
+	}
+	_ = s.ptmx.Close()
+	if s.cmd != nil && s.cmd.Process != nil && !s.waited.Load() {
+		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGHUP)
+		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
+	}
+	s.runner.releaseSession(s.id)
+}
+
+func (s *ptySession) readLoop() {
+	buf := make([]byte, 4096)
+	for {
+		n, err := s.ptmx.Read(buf)
+		if n > 0 {
+			s.pushOut(buf[:n])
+		}
+		if err != nil {
+			s.close()
+			return
+		}
+	}
+}
+
+func (s *ptySession) waitLoop() {
+	_ = s.cmd.Wait()
+	s.waited.Store(true)
+	s.close()
+}
+
+// monitorLoop tears the shell down when the authorizing browser session ends
+// (lock/logout/revoke/expiry) or when nobody reattached before the idle TTL.
+func (s *ptySession) monitorLoop() {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		if s.ended.Load() {
+			return
+		}
+		if s.valid != nil && !s.valid() {
+			s.close()
+			return
+		}
+		s.mu.Lock()
+		attached := s.conn != nil
+		last := s.lastSeen.Load()
+		s.mu.Unlock()
+		if !attached {
+			ttl := s.runner.ptyIdleTTL
+			if ttl <= 0 {
+				ttl = ptyIdleTTL
+			}
+			if time.Since(time.Unix(0, last)) > ttl {
+				s.close()
+				return
+			}
+		}
+	}
+}
+
 // ServeWS upgrades an authenticated HTTP request to RFC 6455 WebSocket and attaches a real PTY shell.
 // valid (optional) is re-checked while the shell lives: when it starts returning
 // false (session locked, logged out, revoked, expired), the PTY and socket are closed.
@@ -119,6 +314,13 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	if len(validFn) > 0 {
 		valid = validFn[0]
 	}
+	r.ServeWSWithAuth(w, req, WSAuth{Valid: valid})
+}
+
+// ServeWSWithAuth is ServeWS with session ownership: a reconnect with
+// ?session=<id> only reattaches if the same login session owns the shell.
+func (r *Runner) ServeWSWithAuth(w http.ResponseWriter, req *http.Request, auth WSAuth) {
+	valid, owner := auth.Valid, auth.Owner
 	if !r.enabled {
 		http.Error(w, "terminal devre dışı", http.StatusForbidden)
 		return
@@ -168,16 +370,6 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 		return
 	}
 
-	if r.ptySem != nil {
-		select {
-		case r.ptySem <- struct{}{}:
-			defer func() { <-r.ptySem }()
-		default:
-			http.Error(w, "çok fazla eşzamanlı terminal oturumu", http.StatusTooManyRequests)
-			return
-		}
-	}
-
 	initCols, initRows := uint16(100), uint16(30)
 	if v, err := strconv.Atoi(req.URL.Query().Get("cols")); err == nil && v >= 20 && v <= 500 {
 		initCols = uint16(v)
@@ -185,20 +377,162 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	if v, err := strconv.Atoi(req.URL.Query().Get("rows")); err == nil && v >= 5 && v <= 200 {
 		initRows = uint16(v)
 	}
-	ptmx, pts, err := openPTY(initCols, initRows)
+
+	// Mevcut oturuma yeniden bağlanma: sahiplik, hedef ve geçerlilik eşleşmeli.
+	resumeID := strings.TrimSpace(req.URL.Query().Get("session"))
+	var existing *ptySession
+	if ptySessionIDRe.MatchString(resumeID) {
+		r.sessMu.Lock()
+		cand := r.ptySessions[resumeID]
+		r.sessMu.Unlock()
+		if cand != nil {
+			cand.mu.Lock()
+			closed := cand.closed
+			cand.mu.Unlock()
+			if !closed && cand.target == target && (owner == "" || cand.owner == owner) && (cand.valid == nil || cand.valid()) {
+				existing = cand
+			}
+		}
+	}
+
+	var pending *ptySession
+	if existing == nil {
+		select {
+		case r.ptySem <- struct{}{}:
+		default:
+			http.Error(w, "çok fazla eşzamanlı terminal oturumu", http.StatusTooManyRequests)
+			return
+		}
+		s, err := r.startPTYSession(owner, target, cwd, initCols, initRows, sshHost, sshUser, sshPort, valid)
+		if err != nil {
+			<-r.ptySem
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		pending = s
+	}
+
+	conn, brw, err := ws.Hijack(w, wsKey, "")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if pending != nil {
+			pending.close()
+		}
 		return
 	}
 
+	session := existing
+	resumed := existing != nil
+	if pending != nil {
+		session = pending
+	}
+	pc := &ptyConn{nc: conn}
+	if !session.attach(pc, initCols, initRows, resumed) {
+		_ = conn.Close()
+		if pending != nil {
+			pending.close()
+		}
+		return
+	}
+	defer session.detach(pc)
+
+	// Periodic ping keeps the attachment alive and detects dead peers; the
+	// shell itself stays alive after the attachment is gone.
+	stopPing := make(chan struct{})
+	defer close(stopPing)
+	go func() {
+		ticker := time.NewTicker(ptyPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopPing:
+				return
+			case <-ticker.C:
+				if err := pc.send(0x9, []byte("hc-keepalive")); err != nil {
+					_ = pc.nc.Close()
+					return
+				}
+			}
+		}
+	}()
+
+	// WebSocket -> PTY
+	var fragmented []byte
+	var fragmentOpcode byte
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(ptyReadTimeout))
+		fin, op, payload, rerr := ws.ReadFrame(brw.Reader, 64<<10, true)
+		if rerr != nil {
+			return
+		}
+		if valid != nil && !valid() {
+			_ = pc.send(0x8, nil)
+			return
+		}
+		if op == 0 {
+			if fragmentOpcode == 0 || len(fragmented)+len(payload) > 64<<10 {
+				return
+			}
+			fragmented = append(fragmented, payload...)
+			if !fin {
+				continue
+			}
+			op, payload = fragmentOpcode, fragmented
+			fragmentOpcode, fragmented = 0, nil
+		} else if op == 1 || op == 2 {
+			if fragmentOpcode != 0 {
+				return
+			}
+			if !fin {
+				fragmentOpcode, fragmented = op, payload
+				continue
+			}
+		}
+		switch op {
+		case 0x8: // close
+			_ = pc.send(0x8, nil)
+			return
+		case 0x9: // ping
+			_ = pc.send(0xA, payload)
+		case 0xA: // pong
+			continue
+		case 0x1, 0x2: // text / binary
+			// Control message: {"type":"resize","cols":100,"rows":30} or {"type":"input","data":"..."}
+			if len(payload) > 0 && payload[0] == '{' {
+				var msg struct {
+					Type string `json:"type"`
+					Data string `json:"data"`
+					Cols uint16 `json:"cols"`
+					Rows uint16 `json:"rows"`
+				}
+				if json.Unmarshal(payload, &msg) == nil && msg.Type != "" {
+					switch msg.Type {
+					case "resize":
+						setPTYSize(session.ptmx, msg.Cols, msg.Rows)
+					case "input":
+						_, _ = session.ptmx.Write([]byte(msg.Data))
+					case "ping":
+						// Application-level keepalive from browser; read deadline already refreshed.
+					}
+					continue
+				}
+			}
+			_, _ = session.ptmx.Write(payload)
+		}
+	}
+}
+
+func (r *Runner) startPTYSession(owner, target, cwd string, cols, rows uint16, sshHost, sshUser string, sshPort int, valid func() bool) (*ptySession, error) {
+	ptmx, pts, err := openPTY(cols, rows)
+	if err != nil {
+		return nil, err
+	}
 	var cmd *exec.Cmd
-	if isSSH {
+	if sshHost != "" {
 		sshBin, lerr := exec.LookPath("ssh")
 		if lerr != nil {
 			_ = pts.Close()
 			_ = ptmx.Close()
-			http.Error(w, "ssh istemcisi bulunamadı", http.StatusBadRequest)
-			return
+			return nil, fmt.Errorf("ssh istemcisi bulunamadı")
 		}
 		sshArgs := []string{
 			"-p", strconv.Itoa(sshPort),
@@ -211,8 +545,7 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 			if strings.ContainsAny(kh, "\"\r\n\x00") {
 				_ = pts.Close()
 				_ = ptmx.Close()
-				http.Error(w, "geçersiz known_hosts yolu", http.StatusInternalServerError)
-				return
+				return nil, fmt.Errorf("geçersiz known_hosts yolu")
 			}
 			// Strict host-key checking against a pinned known_hosts file:
 			// teach ssh to store and verify keys there, and ignore system files.
@@ -243,8 +576,7 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 		} else {
 			_ = pts.Close()
 			_ = ptmx.Close()
-			http.Error(w, "docker veya podman CLI bulunamadı", http.StatusBadRequest)
-			return
+			return nil, fmt.Errorf("docker veya podman CLI bulunamadı")
 		}
 		cmd = exec.Command(bin, "exec", "-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", target, "sh", "-c", "command -v bash >/dev/null && exec bash || exec sh")
 		cmd.Env = buildPTYEnv(os.Environ())
@@ -258,172 +590,51 @@ func (r *Runner) ServeWS(w http.ResponseWriter, req *http.Request, validFn ...fu
 	if err := cmd.Start(); err != nil {
 		_ = pts.Close()
 		_ = ptmx.Close()
-		http.Error(w, fmt.Sprintf("kabuk başlatılamadı: %v", err), http.StatusInternalServerError)
-		return
+		return nil, fmt.Errorf("kabuk başlatılamadı: %v", err)
 	}
 	_ = pts.Close() // child owns slave fd now
 
-	conn, brw, err := ws.Hijack(w, wsKey, "")
+	id, err := newPTYSessionID()
 	if err != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 		_ = ptmx.Close()
-		return
+		return nil, fmt.Errorf("oturum kimliği üretilemedi")
 	}
-
-	var reaped atomic.Bool
-	var closeOnce sync.Once
-	cleanup := func() {
-		closeOnce.Do(func() {
-			_ = ptmx.Close()
-			if cmd.Process != nil && !reaped.Load() {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
-			_ = conn.Close()
-		})
+	s := &ptySession{
+		id:        id,
+		owner:     owner,
+		target:    target,
+		ptmx:      ptmx,
+		cmd:       cmd,
+		valid:     valid,
+		runner:    r,
+		createdAt: time.Now(),
 	}
-	defer cleanup()
-
-	var writeMu sync.Mutex
-	sendFrame := func(opcode byte, payload []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(ptyWriteTimeout))
-		return ws.WriteFrame(conn, opcode, payload)
+	s.lastSeen.Store(time.Now().UnixNano())
+	r.sessMu.Lock()
+	if r.ptySessions == nil {
+		r.ptySessions = map[string]*ptySession{}
 	}
+	r.ptySessions[id] = s
+	r.sessMu.Unlock()
+	go s.readLoop()
+	go s.waitLoop()
+	go s.monitorLoop()
+	return s, nil
+}
 
-	// PTY -> WebSocket
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer cleanup()
-		buf := make([]byte, 4096)
-		for {
-			n, rerr := ptmx.Read(buf)
-			if n > 0 {
-				if sendFrame(0x2, buf[:n]) != nil {
-					return
-				}
-			}
-			if rerr != nil {
-				_ = sendFrame(0x8, nil)
-				return
-			}
+func (r *Runner) releaseSession(id string) {
+	r.sessMu.Lock()
+	_, ok := r.ptySessions[id]
+	if ok {
+		delete(r.ptySessions, id)
+	}
+	r.sessMu.Unlock()
+	if ok {
+		select {
+		case <-r.ptySem:
+		default:
 		}
-	}()
-
-	// Periodic ping keeps active connections alive and detects dead peers.
-	go func() {
-		ticker := time.NewTicker(ptyPingInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				if sendFrame(0x9, []byte("hc-keepalive")) != nil {
-					cleanup()
-					return
-				}
-			}
-		}
-	}()
-
-	// Watch the authorizing session for the lifetime of the shell: lock,
-	// logout, revoke or expiry tears the PTY down instead of leaving it open.
-	if valid != nil {
-		go func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-done:
-					return
-				case <-ticker.C:
-					if !valid() {
-						cleanup()
-						return
-					}
-				}
-			}
-		}()
-	}
-
-	// WebSocket -> PTY
-	go func() {
-		defer cleanup()
-		var fragmented []byte
-		var fragmentOpcode byte
-		for {
-			_ = conn.SetReadDeadline(time.Now().Add(ptyReadTimeout))
-			fin, op, payload, rerr := ws.ReadFrame(brw.Reader, 64<<10, true)
-			if rerr != nil {
-				return
-			}
-			if valid != nil && !valid() {
-				_ = sendFrame(0x8, nil)
-				return
-			}
-			if op == 0 {
-				if fragmentOpcode == 0 || len(fragmented)+len(payload) > 64<<10 {
-					return
-				}
-				fragmented = append(fragmented, payload...)
-				if !fin {
-					continue
-				}
-				op, payload = fragmentOpcode, fragmented
-				fragmentOpcode, fragmented = 0, nil
-			} else if op == 1 || op == 2 {
-				if fragmentOpcode != 0 {
-					return
-				}
-				if !fin {
-					fragmentOpcode, fragmented = op, payload
-					continue
-				}
-			}
-			switch op {
-			case 0x8: // close
-				_ = sendFrame(0x8, nil)
-				return
-			case 0x9: // ping
-				_ = sendFrame(0xA, payload)
-			case 0xA: // pong
-				continue
-			case 0x1, 0x2: // text / binary
-				// Control message: {"type":"resize","cols":100,"rows":30} or {"type":"input","data":"..."}
-				if len(payload) > 0 && payload[0] == '{' {
-					var msg struct {
-						Type string `json:"type"`
-						Data string `json:"data"`
-						Cols uint16 `json:"cols"`
-						Rows uint16 `json:"rows"`
-					}
-					if json.Unmarshal(payload, &msg) == nil && msg.Type != "" {
-						switch msg.Type {
-						case "resize":
-							setPTYSize(ptmx, msg.Cols, msg.Rows)
-						case "input":
-							_, _ = ptmx.Write([]byte(msg.Data))
-						case "ping":
-							// Application-level keepalive from browser; read deadline already refreshed.
-						}
-						continue
-					}
-				}
-				_, _ = ptmx.Write(payload)
-			}
-		}
-	}()
-
-	_ = cmd.Wait()
-	reaped.Store(true)
-	select {
-	case <-done:
-	case <-time.After(250 * time.Millisecond):
-		_ = ptmx.Close()
-		<-done
 	}
 }

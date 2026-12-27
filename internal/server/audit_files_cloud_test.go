@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -200,42 +199,40 @@ func TestRenameCopyMoveTrailingSlashAndDotNormalization(t *testing.T) {
 	}
 }
 
-func TestLocalUploadDuplicateBatchSkipAndRename(t *testing.T) {
+func TestLocalUploadSequentialConflictSkipAndRename(t *testing.T) {
 	srv, h := newTestServer(t)
 	cookie, csrf := setupTestAdminCookieAndCSRF(t, h)
 
-	makeDupReq := func(query string) *http.Request {
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		for _, content := range []string{"first", "second"} {
-			fw, _ := mw.CreateFormFile("files", "batch.txt")
-			_, _ = fw.Write([]byte(content))
-		}
-		_ = mw.Close()
-		req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/files/upload?"+query, &buf)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.AddCookie(cookie)
-		req.Header.Set("X-CSRF-Token", csrf)
-		return req
+	// conflict=skip: first uploads as batch.txt, second same-name upload is skipped.
+	rec, _ := uploadViaAPI(t, h, cookie, csrf, "", "batch.txt", "first", "skip")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first upload: %d %s", rec.Code, rec.Body.String())
 	}
-
-	// conflict=skip: first uploads as batch.txt, second is skipped.
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, makeDupReq("path=&conflict=skip"))
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "", "batch.txt", "second", "skip")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("duplicate skip upload: %d %s", rec.Code, rec.Body.String())
 	}
+	var skipBody struct {
+		Items   []any    `json:"items"`
+		Skipped []string `json:"skipped"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &skipBody); err != nil || len(skipBody.Items) != 0 || len(skipBody.Skipped) != 1 || skipBody.Skipped[0] != "batch.txt" {
+		t.Fatalf("skip response mismatch: %s (%v)", rec.Body.String(), err)
+	}
 	got, err := os.ReadFile(filepath.Join(srv.cfg.FilesRoot, "batch.txt"))
 	if err != nil || string(got) != "first" {
-		t.Fatalf("expected first duplicate uploaded as batch.txt, got %q err=%v", got, err)
+		t.Fatalf("expected first upload kept as batch.txt, got %q err=%v", got, err)
 	}
 
 	// conflict=rename into clean subdir: first is batch.txt, second is batch (1).txt.
 	if err := os.MkdirAll(filepath.Join(srv.cfg.FilesRoot, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, makeDupReq("path=sub&conflict=rename"))
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "sub", "batch.txt", "first", "rename")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first sub upload: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "sub", "batch.txt", "second", "rename")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("duplicate rename upload: %d %s", rec.Code, rec.Body.String())
 	}

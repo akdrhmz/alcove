@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strings"
 
@@ -146,11 +148,17 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request, sess s
 		return
 	}
 	token := sess.Token
-	s.term.ServeWS(w, r, func() bool {
-		cur, ok := s.store.ValidateSession(token)
-		if !ok || cur.Locked {
-			return false
-		}
-		return !s.store.MustChangePasswordFor(cur.Username)
+	// tokenHash sahiplik anahtarıdır: ?session=<id> ile devam eden bir kabuğa
+	// yalnız aynı tarayıcı oturumu yeniden bağlanabilir (kimlik sızsa bile).
+	tokenHash := sha256.Sum256([]byte(token))
+	s.term.ServeWSWithAuth(w, r, terminal.WSAuth{
+		Owner: hex.EncodeToString(tokenHash[:]),
+		Valid: func() bool {
+			cur, ok := s.store.ValidateSession(token)
+			if !ok || cur.Locked {
+				return false
+			}
+			return !s.store.MustChangePasswordFor(cur.Username)
+		},
 	})
 }

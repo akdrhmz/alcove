@@ -1,10 +1,10 @@
-import { api, closeModal, confirmDialog, copyText, promptDialog, render, showModal, toast } from "./app.js?v=pkg221";
-import { openWin } from "./desktop.js?v=pkg221";
-import { loadCloudFiles, loadFiles, loadFilesMeta } from "./files.js?v=pkg221";
-import { persistPrefs } from "./settings.js?v=pkg221";
-import { esc, state } from "./state.js?v=pkg221";
-import { openInstallModal } from "./store.js?v=pkg221";
-import { icon } from "/icons.js?v=pkg221";
+import { api, closeModal, confirmDialog, copyText, promptDialog, render, showModal, toast } from "./app.js?v=pkg224";
+import { openWin } from "./desktop.js?v=pkg224";
+import { loadCloudFiles, loadFiles, loadFilesMeta } from "./files.js?v=pkg224";
+import { persistPrefs } from "./settings.js?v=pkg224";
+import { esc, state } from "./state.js?v=pkg224";
+import { openInstallModal } from "./store.js?v=pkg224";
+import { icon } from "/icons.js?v=pkg224";
 
 function openAddCloudModal(initialType = 'openlist') {
   const OAUTH_PROVIDERS = new Set(['drive', 'onedrive', 'dropbox', 'yandex', 'pcloud']);

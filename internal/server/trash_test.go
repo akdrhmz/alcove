@@ -14,8 +14,7 @@ func TestFilesDeleteMovesToTrashAndRestore(t *testing.T) {
 	srv, h := newTestServer(t)
 	cookie, csrf := setupTestAdminCookieAndCSRF(t, h)
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=", "notlar.txt", "ilk", cookie, csrf))
+	rec, _ := uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "ilk", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
 	}

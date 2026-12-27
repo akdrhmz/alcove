@@ -76,7 +76,10 @@ func (s *Server) memberCanAccessContainer(r *http.Request, sess store.Session, i
 func (s *Server) handleContainerAction(w http.ResponseWriter, r *http.Request, _ store.Session) {
 	id := r.PathValue("id")
 	action := r.PathValue("action")
-	if err := s.docker.Action(r.Context(), id, action); err != nil {
+	// İstemci bağlantısı kopsa da (telefon ekranı vb.) işlem yarıda kalmasın.
+	actCtx, actCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
+	defer actCancel()
+	if err := s.docker.Action(actCtx, id, action); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -330,7 +333,9 @@ func (s *Server) handleStackVerify(w http.ResponseWriter, r *http.Request, _ sto
 
 func (s *Server) handleDeleteStack(w http.ResponseWriter, r *http.Request, _ store.Session) {
 	name := r.PathValue("name")
-	if err := s.compose.DeleteStack(r.Context(), name); err != nil {
+	delCtx, delCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	defer delCancel()
+	if err := s.compose.DeleteStack(delCtx, name); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -522,7 +527,9 @@ func (s *Server) handleRemoveImage(w http.ResponseWriter, r *http.Request, _ sto
 
 func (s *Server) handlePruneImages(w http.ResponseWriter, r *http.Request, _ store.Session) {
 	jobID := s.jobs.Start("prune", "Kullanılmayan imajlar temizleniyor", "images")
-	reclaimed, err := s.docker.PruneImages(r.Context())
+	pruneCtx, pruneCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+	defer pruneCancel()
+	reclaimed, err := s.docker.PruneImages(pruneCtx)
 	if err != nil {
 		s.jobs.Finish(jobID, "", err)
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -551,7 +558,9 @@ func (s *Server) handleRemoveVolume(w http.ResponseWriter, r *http.Request, _ st
 }
 
 func (s *Server) handlePruneVolumes(w http.ResponseWriter, r *http.Request, _ store.Session) {
-	reclaimed, err := s.docker.PruneVolumes(r.Context())
+	pruneCtx, pruneCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+	defer pruneCancel()
+	reclaimed, err := s.docker.PruneVolumes(pruneCtx)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

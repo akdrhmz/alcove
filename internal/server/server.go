@@ -84,6 +84,7 @@ type Server struct {
 	imgUpdGen         uint64
 	sysUnlockMu       sync.Mutex
 	sysUnlocks        map[string]time.Time
+	uploadMu          sync.Mutex
 	cloudShareMu      sync.Mutex
 	cloudShareCache   map[string]*cloudShareCacheEntry
 	npmMu             sync.Mutex
@@ -325,7 +326,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/files/copy", s.auth(true, s.handleFilesCopy))
 	s.mux.HandleFunc("POST /api/files/move", s.auth(true, s.handleFilesMove))
 	s.mux.HandleFunc("POST /api/files/extract", s.auth(true, s.handleFilesExtract))
-	s.mux.HandleFunc("POST /api/files/upload", s.auth(true, s.handleFilesUpload))
+	s.mux.HandleFunc("POST /api/files/upload/init", s.auth(true, s.handleFilesUploadInit))
+	s.mux.HandleFunc("PUT /api/files/upload/chunk", s.auth(true, s.handleFilesUploadChunk))
+	s.mux.HandleFunc("GET /api/files/upload/status", s.auth(false, s.handleFilesUploadStatus))
+	s.mux.HandleFunc("POST /api/files/upload/complete", s.auth(true, s.handleFilesUploadComplete))
+	s.mux.HandleFunc("DELETE /api/files/upload", s.auth(true, s.handleFilesUploadAbort))
 	s.mux.HandleFunc("POST /api/files/zip-download", s.auth(true, s.handleFilesZipDownload))
 	s.mux.HandleFunc("POST /api/files/zip-create", s.auth(true, s.handleFilesZipCreate))
 	s.mux.HandleFunc("POST /api/files/sys-unlock", s.admin(true, s.handleFilesSysUnlock))
@@ -347,7 +352,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/cloud/remotes/{name}", s.admin(true, s.handleCloudDeleteRemote))
 	s.mux.HandleFunc("GET /api/cloud/list", s.admin(false, s.handleCloudList))
 	s.mux.HandleFunc("GET /api/cloud/download", s.admin(false, s.handleCloudDownload))
-	s.mux.HandleFunc("POST /api/cloud/upload", s.admin(true, s.handleCloudUpload))
+	s.mux.HandleFunc("POST /api/cloud/upload/init", s.admin(true, s.handleCloudUploadInit))
+	s.mux.HandleFunc("PUT /api/cloud/upload/chunk", s.admin(true, s.handleCloudUploadChunk))
+	s.mux.HandleFunc("GET /api/cloud/upload/status", s.admin(false, s.handleCloudUploadStatus))
+	s.mux.HandleFunc("POST /api/cloud/upload/complete", s.admin(true, s.handleCloudUploadComplete))
+	s.mux.HandleFunc("DELETE /api/cloud/upload", s.admin(true, s.handleCloudUploadAbort))
 	s.mux.HandleFunc("POST /api/cloud/mkdir", s.admin(true, s.handleCloudMkdir))
 	s.mux.HandleFunc("DELETE /api/cloud/item", s.admin(true, s.handleCloudDeleteItem))
 	s.mux.HandleFunc("POST /api/cloud/transfer", s.admin(true, s.handleCloudTransfer))

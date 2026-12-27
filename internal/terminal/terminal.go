@@ -44,6 +44,10 @@ type Runner struct {
 	mu            sync.RWMutex
 	sshResolver   SSHResolver
 	sshKnownHosts string
+
+	sessMu      sync.Mutex
+	ptySessions map[string]*ptySession
+	ptyIdleTTL  time.Duration
 }
 
 // SetSSHKnownHosts pins the known_hosts file used for outbound SSH sessions.
@@ -85,7 +89,13 @@ func NewRunner(enabled bool, defaultCwd string) *Runner {
 			defaultCwd = "/"
 		}
 	}
-	return &Runner{enabled: enabled, defaultCwd: defaultCwd, ptySem: make(chan struct{}, maxPTYSessions)}
+	return &Runner{
+		enabled:     enabled,
+		defaultCwd:  defaultCwd,
+		ptySem:      make(chan struct{}, maxPTYSessions),
+		ptySessions: map[string]*ptySession{},
+		ptyIdleTTL:  ptyIdleTTL,
+	}
 }
 
 func (r *Runner) Enabled() bool      { return r.enabled }

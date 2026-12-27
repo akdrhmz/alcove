@@ -1,9 +1,9 @@
-import { api, closeModal, confirmDialog, copyText, loadCoreData, loadImageUpdates, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg221";
-import { openCtxMenu, openWin, toggleDesktopEdit } from "./desktop.js?v=pkg221";
-import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg221";
-import { appURL, esc, fmtBytes, fmtDate, fmtUptime, isSecretKey, meterCls, safeHttpURL, state, svgSparkline, t, uiLocale } from "./state.js?v=pkg221";
-import { studioStacks } from "./stack-view.js?v=pkg221";
-import { icon } from "/icons.js?v=pkg221";
+import { api, closeModal, confirmDialog, copyText, loadCoreData, loadImageUpdates, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg224";
+import { openCtxMenu, openWin, toggleDesktopEdit } from "./desktop.js?v=pkg224";
+import { disconnectTerminalWS, disposeXterm } from "./remote.js?v=pkg224";
+import { appURL, esc, fmtBytes, fmtDate, fmtUptime, isSecretKey, meterCls, safeHttpURL, state, svgSparkline, t, uiLocale } from "./state.js?v=pkg224";
+import { studioStacks } from "./stack-view.js?v=pkg224";
+import { icon } from "/icons.js?v=pkg224";
 
 async function loadResources() {
   const [im, vo, ne] = await Promise.allSettled([api('/api/images'), api('/api/volumes'), api('/api/networks')]);

@@ -2,6 +2,14 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.55 — 28 Aralık 2026
+
+- **Parçalı ve sürdürülebilir yükleme:** Dosya ve bulut yüklemeleri parça parça ilerler; bağlantı kopsa bile kaldığı yerden devam eder. Bulut yüklemeleri birleştirme sonrası arka planda gönderilir.
+- **Web terminal kalıcı oturumu:** Bağlantı kopsa ya da pencere kapansa bile kabuk oturumu bir süre yaşar; "Yeniden Bağlan" aynı oturuma kaldığı yerden döner. Ayrı pencerede devralma desteklenir.
+- **Uzun işlemler:** Konteyner işlemleri, yığın silme, imaj/hacim temizliği ve yeniden başlatma, tarayıcı bağlantısı kesilse bile tamamlanır.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.54 — 27 Aralık 2026
 
 - **Panelden Alcove güncelleme:** Güncelleme Merkezi'nde yönetici parolasıyla onaylanan "Alcove'u Güncelle" düğmesi eklendi. Yalnız aynı sürüm serisindeki kararlı yamalar, sürüm notundaki uyumluluk işaretiyle ve mimariye göre SHA-256 doğrulanarak kurulur; ayrı kullanıcı servisinde çalışır, sağlık kontrolü başarısız olursa önceki ikili geri yüklenir.

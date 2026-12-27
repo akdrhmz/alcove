@@ -1,14 +1,14 @@
-import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg221";
-import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg221";
-import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg221";
-import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg221";
-import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg221";
-import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg221";
-import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg221";
-import { bindSecurityEvents } from "./security.js?v=pkg221";
-import { bindUpdateCenterEvents, updateCenterCount } from "./updates.js?v=pkg221";
-import { icon } from "/icons.js?v=pkg221";
-import { initExtraI18n } from "./localize.js?v=pkg221";
+import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg224";
+import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg224";
+import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg224";
+import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg224";
+import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg224";
+import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg224";
+import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg224";
+import { bindSecurityEvents } from "./security.js?v=pkg224";
+import { bindUpdateCenterEvents, updateCenterCount } from "./updates.js?v=pkg224";
+import { icon } from "/icons.js?v=pkg224";
+import { initExtraI18n } from "./localize.js?v=pkg224";
 
 // NPM sends unauthenticated browser requests here with ?rd=<original URL>.
 // Only return to the current host or the configured parent cookie domain
@@ -173,7 +173,10 @@ async function api(url, opts = {}) {
     if (res.status === 401 && state.authenticated && !opts.ignoreAuthLogout) {
       dropLocalSession();
     }
-    throw new Error(data.error || `HTTP ${res.status}`);
+    const apiErr = new Error(data.error || `HTTP ${res.status}`);
+    apiErr.status = res.status;
+    apiErr.data = data;
+    throw apiErr;
   }
   return data;
 }

@@ -1,9 +1,9 @@
-import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg221";
-import { openCtxMenu, openWin } from "./desktop.js?v=pkg221";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg221";
-import { openInstallModal } from "./store.js?v=pkg221";
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg221";
-import { icon } from "/icons.js?v=pkg221";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg224";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg224";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg224";
+import { openInstallModal } from "./store.js?v=pkg224";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg224";
+import { icon } from "/icons.js?v=pkg224";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
@@ -11,6 +11,10 @@ let termStatus = 'disconnected'; // disconnected | connecting | connected
 let termConnectGen = 0;
 let termPendingFrames = [];
 let termKeepaliveTimer = null;
+let termReconnectTimer = null;
+let termReplaced = false;
+let termAutoSuppressed = false;
+let termWakeBound = false;
 
 let xtermFit = null;
 
@@ -126,7 +130,7 @@ function renderTerminalWindow() {
             <button class="btn btn-sm" id="btn-term-font-inc" title="Yazı boyutunu büyüt">A+</button>
           </div>
           <button class="btn btn-sm" id="btn-term-sigint" title="Çalışan komutu durdur (Ctrl+C)">Ctrl+C</button>
-          <button class="btn btn-sm" id="btn-term-reconn" title="PTY oturumunu yeniden başlat">${icon('refresh', 13)} Yeniden Bağlan</button>
+          <button class="btn btn-sm" id="btn-term-reconn" title="Bağlantıyı yenile — aynı kabuk oturumuna kaldığı yerden dön">${icon('refresh', 13)} Yeniden Bağlan</button>
           <button class="btn btn-sm" id="btn-term-popout" title="Ayrı tarayıcı penceresinde aç">${icon('external', 14)} Ayrı Pencere</button>
           <button class="btn btn-sm" id="btn-term-clear">Temizle</button>
         </div>
@@ -853,10 +857,58 @@ function startTermKeepalive(ws) {
   }, 25000);
 }
 
+// Kabuk oturumu bağlantıdan bağımsızdır: sunucu PTY'yi açık tutar, oturum
+// kimliği hedef başına saklanır; yeniden bağlanınca aynı kabuk + geçmiş döner.
+function termSessionKey(target = state.termTarget || 'host') {
+  return `alcove_term_session:${target}`;
+}
+
+function loadTermSession(target) {
+  try { return localStorage.getItem(termSessionKey(target)) || ''; } catch { return ''; }
+}
+
+function saveTermSession(id, target) {
+  try {
+    if (id) localStorage.setItem(termSessionKey(target), id);
+    else localStorage.removeItem(termSessionKey(target));
+  } catch {}
+}
+
+function clearTermReconnect() {
+  if (termReconnectTimer) { clearTimeout(termReconnectTimer); termReconnectTimer = null; }
+}
+
+function scheduleTermReconnect(delay = 2500) {
+  if (termReconnectTimer || termAutoSuppressed) return;
+  termReconnectTimer = setTimeout(() => {
+    termReconnectTimer = null;
+    if (document.visibilityState !== 'visible' || termAutoSuppressed) return;
+    if (!state.authenticated || !state.termEnabled || state.locked) return;
+    if (!isWinVisible('terminal')) return;
+    if (runtime.termWS || termStatus === 'connected' || termStatus === 'connecting') return;
+    connectTerminalWS();
+  }, delay);
+}
+
+function bindTermWake() {
+  if (termWakeBound) return;
+  termWakeBound = true;
+  const wake = () => {
+    if (termAutoSuppressed || document.hidden) return;
+    if (!state.authenticated || !state.termEnabled || state.locked) return;
+    if (!isWinVisible('terminal')) return;
+    if (runtime.termWS || termStatus === 'connected' || termStatus === 'connecting') return;
+    connectTerminalWS();
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+}
+
 function disconnectTerminalWS() {
   termConnectGen++;
   termPendingFrames = [];
   stopTermKeepalive();
+  clearTermReconnect();
   if (runtime.termWS) {
     const old = runtime.termWS;
     runtime.termWS = null;
@@ -883,8 +935,14 @@ function sendTerminalInput(str) {
 async function connectTerminalWS() {
   disconnectTerminalWS();
   if (!state.termEnabled || !state.authenticated) return;
+  bindTermWake();
+  const target = state.termTarget || 'host';
+  const resumeId = loadTermSession(target);
+  if (resumeId && runtime.xterm) runtime.xterm.reset();
   const gen = ++termConnectGen;
   termStatus = 'connecting';
+  termReplaced = false;
+  termAutoSuppressed = false;
   updateTermBadge();
   if (!termFontReady) {
     await ensureTermFont();
@@ -897,11 +955,12 @@ async function connectTerminalWS() {
   const cols = runtime.xterm?.cols || 100;
   const rows = runtime.xterm?.rows || 30;
   const q = new URLSearchParams({
-    target: state.termTarget || 'host',
+    target,
     cwd: state.termCwd || '~',
     cols: String(cols),
     rows: String(rows),
   });
+  if (resumeId) q.set('session', resumeId);
   let opened = false;
   try {
     const ws = new WebSocket(`${proto}//${location.host}/api/terminal/ws?${q}`);
@@ -919,7 +978,23 @@ async function connectTerminalWS() {
     };
     ws.onmessage = (ev) => {
       if (runtime.termWS !== ws) return;
-      const chunk = typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data);
+      if (typeof ev.data === 'string') {
+        // Sunucu kontrol çerçeveleri metin gelir; PTY çıktısı her zaman ikilidir.
+        let msg = null;
+        try { msg = JSON.parse(ev.data); } catch { msg = null; }
+        if (msg && msg.type === 'session') {
+          if (msg.id) saveTermSession(msg.id, target);
+          return;
+        }
+        if (msg && msg.type === 'detached') {
+          if (msg.reason === 'replaced') termReplaced = true;
+          return;
+        }
+        if (runtime.xterm) runtime.xterm.write(ev.data);
+        else termPendingFrames.push(ev.data);
+        return;
+      }
+      const chunk = new Uint8Array(ev.data);
       if (runtime.xterm) runtime.xterm.write(chunk);
       else termPendingFrames.push(chunk);
     };
@@ -938,9 +1013,15 @@ async function connectTerminalWS() {
       runtime.termWS = null;
       termStatus = 'disconnected';
       updateTermBadge();
+      const replaced = termReplaced;
+      termReplaced = false;
+      if (replaced) termAutoSuppressed = true;
       if (opened) {
-        runtime.xterm?.write('\r\n\x1b[90m[Oturum kapandı — "Yeniden Bağlan" ile yeni kabuk açabilirsin]\x1b[0m\r\n');
+        runtime.xterm?.write(replaced
+          ? '\r\n\x1b[90m[Oturum başka pencerede devralındı]\x1b[0m\r\n'
+          : '\r\n\x1b[90m[Bağlantı koptu — kaldığın yerden devam etmek için Yeniden Bağlan]\x1b[0m\r\n');
       }
+      if (opened && !replaced) scheduleTermReconnect();
     };
   } catch (err) {
     termStatus = 'disconnected';

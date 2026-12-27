@@ -3,47 +3,55 @@ package server
 import (
 	"bytes"
 	"encoding/json"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
-func uploadRequest(t *testing.T, path, filename, content string, cookie *http.Cookie, csrf string) *http.Request {
+// uploadViaAPI, tek dosyayı yeni parçalı uç noktalarla (init → chunk → complete)
+// yükler. conflict: "", "skip", "rename" veya eski "overwrite=1" parametresi.
+func uploadViaAPI(t *testing.T, h http.Handler, cookie *http.Cookie, csrf, dir, filename, content, conflict string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, err := mw.CreateFormFile("files", filename)
-	if err != nil {
-		t.Fatal(err)
+	q := url.Values{}
+	q.Set("path", dir)
+	q.Set("name", filename)
+	q.Set("size", strconv.Itoa(len(content)))
+	rec, init := doUploadAPI(t, h, cookie, csrf, http.MethodPost, "/api/files/upload/init?"+q.Encode(), nil)
+	if rec.Code != http.StatusOK {
+		return rec, init
 	}
-	if _, err := fw.Write([]byte(content)); err != nil {
-		t.Fatal(err)
+	id, _ := init["id"].(string)
+	if len(content) > 0 {
+		rec, _ = doUploadAPI(t, h, cookie, csrf, http.MethodPut, "/api/files/upload/chunk?id="+url.QueryEscape(id)+"&offset=0", []byte(content))
+		if rec.Code != http.StatusOK {
+			return rec, nil
+		}
 	}
-	if err := mw.Close(); err != nil {
-		t.Fatal(err)
+	complete := "/api/files/upload/complete?id=" + url.QueryEscape(id)
+	switch conflict {
+	case "":
+	case "overwrite=1":
+		complete += "&overwrite=1"
+	default:
+		complete += "&conflict=" + url.QueryEscape(conflict)
 	}
-	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080"+path, &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.AddCookie(cookie)
-	req.Header.Set("X-CSRF-Token", csrf)
-	return req
+	return doUploadAPI(t, h, cookie, csrf, http.MethodPost, complete, nil)
 }
 
 func TestUploadConflictRequiresOverwrite(t *testing.T) {
 	_, h := newTestServer(t)
 	cookie, csrf := setupTestAdminCookieAndCSRF(t, h)
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=", "notlar.txt", "ilk", cookie, csrf))
+	rec, _ := uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "ilk", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("first upload: %d %s", rec.Code, rec.Body.String())
 	}
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=", "notlar.txt", "yeni", cookie, csrf))
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "yeni", "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("conflicting upload expected 409, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -54,8 +62,7 @@ func TestUploadConflictRequiresOverwrite(t *testing.T) {
 		t.Fatalf("conflict list mismatch: %s (%v)", rec.Body.String(), err)
 	}
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=&overwrite=1", "notlar.txt", "yeni", cookie, csrf))
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "yeni", "overwrite=1")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("overwrite upload: %d %s", rec.Code, rec.Body.String())
 	}
@@ -72,14 +79,12 @@ func TestUploadConflictSkipAndRename(t *testing.T) {
 	srv, h := newTestServer(t)
 	cookie, csrf := setupTestAdminCookieAndCSRF(t, h)
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=", "notlar.txt", "ilk", cookie, csrf))
+	rec, _ := uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "ilk", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("first upload: %d %s", rec.Code, rec.Body.String())
 	}
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=&conflict=skip", "notlar.txt", "yeni", cookie, csrf))
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "yeni", "skip")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("skip upload: %d %s", rec.Code, rec.Body.String())
 	}
@@ -95,8 +100,7 @@ func TestUploadConflictSkipAndRename(t *testing.T) {
 		t.Fatalf("skip changed original file: %q err=%v", got, err)
 	}
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, uploadRequest(t, "/api/files/upload?path=&conflict=rename", "notlar.txt", "yeni", cookie, csrf))
+	rec, _ = uploadViaAPI(t, h, cookie, csrf, "", "notlar.txt", "yeni", "rename")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rename upload: %d %s", rec.Code, rec.Body.String())
 	}
@@ -107,50 +111,5 @@ func TestUploadConflictSkipAndRename(t *testing.T) {
 	got, err = os.ReadFile(filepath.Join(srv.cfg.FilesRoot, "notlar.txt"))
 	if err != nil || string(got) != "ilk" {
 		t.Fatalf("rename changed original file: %q err=%v", got, err)
-	}
-}
-
-func TestDuplicateUploadPartRejected(t *testing.T) {
-	srv, h := newTestServer(t)
-	cookie, csrf := setupTestAdminCookieAndCSRF(t, h)
-	duplicateRequest := func(path string) *http.Request {
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		for _, content := range []string{"first", "second"} {
-			fw, err := mw.CreateFormFile("files", "dup.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := fw.Write([]byte(content)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := mw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodPost, "http://localhost:8080"+path, &buf)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.AddCookie(cookie)
-		req.Header.Set("X-CSRF-Token", csrf)
-		return req
-	}
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, duplicateRequest("/api/files/upload?path="))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("duplicate upload expected 409, got %d %s", rec.Code, rec.Body.String())
-	}
-	if _, err := os.Stat(filepath.Join(srv.cfg.FilesRoot, "dup.txt")); !os.IsNotExist(err) {
-		t.Fatalf("duplicate upload wrote a file before rejecting: %v", err)
-	}
-
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, duplicateRequest("/api/files/upload?path=&overwrite=1"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("overwrite duplicate upload failed: %d %s", rec.Code, rec.Body.String())
-	}
-	got, err := os.ReadFile(filepath.Join(srv.cfg.FilesRoot, "dup.txt"))
-	if err != nil || string(got) != "second" {
-		t.Fatalf("last duplicate content = %q err=%v", got, err)
 	}
 }

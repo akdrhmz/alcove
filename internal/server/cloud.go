@@ -392,132 +392,6 @@ func (l *cloudLimitWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Server) handleCloudUpload(w http.ResponseWriter, r *http.Request, _ store.Session) {
-	remote := strings.TrimSpace(r.URL.Query().Get("remote"))
-	if !cloud.ValidRemoteName(remote) {
-		writeErr(w, http.StatusBadRequest, "geçersiz uzak depolama adı")
-		return
-	}
-	cleanDir, err := cloud.CleanPath(r.URL.Query().Get("path"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<20)
-	mode, modeErr := uploadConflictMode(r)
-	if modeErr != nil {
-		writeErr(w, http.StatusBadRequest, modeErr.Error())
-		return
-	}
-	if err := r.ParseMultipartForm(16 << 20); err != nil {
-		writeErr(w, http.StatusBadRequest, "dosya yükleme ayrıştırılamadı")
-		return
-	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	// Check all names before uploading anything so a conflict never leaves a partial upload.
-	var parts []uploadPart
-	var names []string
-	counts := map[string]int{}
-	for _, fhs := range r.MultipartForm.File {
-		for _, fh := range fhs {
-			base := path.Base(strings.ReplaceAll(strings.TrimSpace(fh.Filename), "\\", "/"))
-			if base == "" || base == "." || base == ".." || base == "/" {
-				continue
-			}
-			if _, jerr := joinCloudPath(cleanDir, base); jerr != nil {
-				writeErr(w, http.StatusBadRequest, jerr.Error())
-				return
-			}
-			if counts[base] == 0 {
-				names = append(names, base)
-			}
-			counts[base]++
-			parts = append(parts, uploadPart{fh: fh, base: base})
-		}
-	}
-	remoteExists := map[string]bool{}
-	if mode != "overwrite" && len(parts) > 0 {
-		entries, lerr := s.cloud.List(r.Context(), remote, cleanDir)
-		if lerr != nil {
-			writeErr(w, http.StatusBadRequest, lerr.Error())
-			return
-		}
-		for _, e := range entries {
-			remoteExists[e.Name] = true
-		}
-	}
-	if mode == "" {
-		conflicts := []string{}
-		for _, base := range names {
-			if counts[base] > 1 || remoteExists[base] {
-				conflicts = append(conflicts, base)
-			}
-		}
-		if len(conflicts) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":     fmt.Sprintf("İsim çakışması: %s zaten var", strings.Join(conflicts, ", ")),
-				"conflicts": conflicts,
-			})
-			return
-		}
-	}
-	uploaded := []string{}
-	skipped := []string{}
-	used := map[string]bool{}
-	for _, p := range parts {
-		base := p.base
-		if mode != "overwrite" {
-			exists := remoteExists[base] || used[base]
-			if exists {
-				if mode == "skip" {
-					if !containsString(skipped, base) {
-						skipped = append(skipped, base)
-					}
-					continue
-				}
-				if mode == "rename" {
-					ext := path.Ext(base)
-					stem := strings.TrimSuffix(base, ext)
-					found := ""
-					for i := 1; i < 1000; i++ {
-						cand := fmt.Sprintf("%s (%d)%s", stem, i, ext)
-						if used[cand] || remoteExists[cand] {
-							continue
-						}
-						if _, cerr := joinCloudPath(cleanDir, cand); cerr != nil {
-							writeErr(w, http.StatusBadRequest, cerr.Error())
-							return
-						}
-						found = cand
-						break
-					}
-					if found == "" {
-						writeErr(w, http.StatusBadRequest, "uygun dosya adı bulunamadı")
-						return
-					}
-					base = found
-				}
-			}
-		}
-		used[base] = true
-		part, err := p.fh.Open()
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		err = s.cloud.UploadFile(r.Context(), remote, cleanDir, base, part)
-		_ = part.Close()
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		uploaded = append(uploaded, base)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": uploaded, "skipped": skipped})
-}
-
 func (s *Server) handleCloudMkdir(w http.ResponseWriter, r *http.Request, _ store.Session) {
 	var body struct {
 		Remote string `json:"remote"`
@@ -533,7 +407,9 @@ func (s *Server) handleCloudMkdir(w http.ResponseWriter, r *http.Request, _ stor
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.cloud.Mkdir(r.Context(), strings.TrimSpace(body.Remote), target); err != nil {
+	mkCtx, mkCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
+	defer mkCancel()
+	if err := s.cloud.Mkdir(mkCtx, strings.TrimSpace(body.Remote), target); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -547,7 +423,10 @@ func (s *Server) handleCloudDeleteItem(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	isDir := r.URL.Query().Get("is_dir") == "1" || r.URL.Query().Get("is_dir") == "true"
-	if err := s.cloud.Delete(r.Context(), remote, r.URL.Query().Get("path"), isDir); err != nil {
+	// Büyük klasör silmeleri uzun sürebilir; istemci kopsa da silme tamamlansın.
+	delCtx, delCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+	defer delCancel()
+	if err := s.cloud.Delete(delCtx, remote, r.URL.Query().Get("path"), isDir); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

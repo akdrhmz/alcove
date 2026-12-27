@@ -3,7 +3,6 @@ package server
 import (
 	"errors"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
@@ -603,11 +602,6 @@ func (s *Server) handleFilesCopyOrMove(w http.ResponseWriter, r *http.Request, s
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
 }
 
-type uploadPart struct {
-	fh   *multipart.FileHeader
-	base string
-}
-
 func uniqueUploadName(fm *files.Manager, dir, base string, reserved map[string]bool) (string, error) {
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
@@ -640,123 +634,6 @@ func uploadConflictMode(r *http.Request) (string, error) {
 	default:
 		return "", fmt.Errorf("geçersiz çakışma çözümü")
 	}
-}
-
-func (s *Server) handleFilesUpload(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	mount := r.URL.Query().Get("mount")
-	fm, ok := s.resolveWritableFilesManager(w, r, sess, mount)
-	if !ok {
-		return
-	}
-	dir := r.URL.Query().Get("path")
-	if !s.requireFilePath(w, sess, mount, dir) {
-		return
-	}
-	mode, err := uploadConflictMode(r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<20) // 256 MB max upload
-	if err := r.ParseMultipartForm(16 << 20); err != nil {
-		writeErr(w, http.StatusBadRequest, "dosya yükleme ayrıştırılamadı")
-		return
-	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	parts := make([]uploadPart, 0)
-	counts := map[string]int{}
-	for _, fhs := range r.MultipartForm.File {
-		for _, fh := range fhs {
-			base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(fh.Filename), "\\", "/"))
-			if base == "" || base == "." || base == ".." || base == "/" {
-				continue
-			}
-			if !s.requireFilePath(w, sess, mount, joinFilePath(dir, base)) {
-				return
-			}
-			if !systemPathsWritable(w, fm, joinFilePath(dir, base)) {
-				return
-			}
-			counts[base]++
-			parts = append(parts, uploadPart{fh: fh, base: base})
-		}
-	}
-	if mode == "" {
-		var conflicts []string
-		seen := map[string]bool{}
-		for _, part := range parts {
-			if seen[part.base] {
-				continue
-			}
-			seen[part.base] = true
-			if counts[part.base] > 1 {
-				conflicts = append(conflicts, part.base)
-				continue
-			}
-			full, _, rerr := fm.Resolve(joinFilePath(dir, part.base))
-			if rerr != nil {
-				writeErr(w, http.StatusBadRequest, rerr.Error())
-				return
-			}
-			if _, serr := os.Lstat(full); serr == nil {
-				conflicts = append(conflicts, part.base)
-			}
-		}
-		if len(conflicts) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":     fmt.Sprintf("İsim çakışması: %s zaten var", strings.Join(conflicts, ", ")),
-				"conflicts": conflicts,
-			})
-			return
-		}
-	}
-	uploaded := []files.Entry{}
-	skipped := []string{}
-	used := map[string]bool{}
-	for _, part := range parts {
-		base := part.base
-		if mode != "overwrite" {
-			full, _, rerr := fm.Resolve(joinFilePath(dir, base))
-			if rerr != nil {
-				writeErr(w, http.StatusBadRequest, rerr.Error())
-				return
-			}
-			_, statErr := os.Lstat(full)
-			exists := statErr == nil || used[base]
-			if exists {
-				if mode == "skip" {
-					if !containsString(skipped, base) {
-						skipped = append(skipped, base)
-					}
-					continue
-				}
-				if mode == "rename" {
-					renamed, nerr := uniqueUploadName(fm, dir, base, used)
-					if nerr != nil {
-						writeErr(w, http.StatusBadRequest, nerr.Error())
-						return
-					}
-					base = renamed
-				}
-			}
-		}
-		used[base] = true
-		src, err := part.fh.Open()
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		entry, err := fm.SaveUpload(dir, base, src)
-		_ = src.Close()
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		uploaded = append(uploaded, entry)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": uploaded, "skipped": skipped})
 }
 
 func containsString(list []string, value string) bool {

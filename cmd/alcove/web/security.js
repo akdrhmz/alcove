@@ -1,6 +1,6 @@
-import { api, render, toast } from "./app.js?v=pkg221";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg221";
-import { icon } from "/icons.js?v=pkg221";
+import { api, render, toast } from "./app.js?v=pkg224";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg224";
+import { icon } from "/icons.js?v=pkg224";
 
 const SEV = {
   CRITICAL: { label: 'Kritik', cls: 'crit' },
@@ -668,6 +668,30 @@ function scheduleSecPoll(delay = 1000) {
   }, delay);
 }
 
+// kickSecPoll: bağlantı geri gelince (ekran açılması, ağ dönüşü) beklemedeki
+// zamanlayıcıyı atlayıp hemen sorgular.
+function kickSecPoll(delay = 0) {
+  if (secPollTimer) {
+    clearTimeout(secPollTimer);
+    secPollTimer = null;
+  }
+  scheduleSecPoll(delay);
+}
+
+let secWakeBound = false;
+
+function bindSecurityWake() {
+  if (secWakeBound) return;
+  secWakeBound = true;
+  const wake = () => {
+    if (document.hidden || !isWinVisible('security') || !state.security?.scanning) return;
+    kickSecPoll(0);
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('pageshow', wake);
+}
+
 async function pollSecurityScan() {
   if (!isWinVisible('security')) return;
   try {
@@ -684,6 +708,13 @@ async function pollSecurityScan() {
     render();
     if (wasScanning && !data.scan_error) toast('Güvenlik taraması tamamlandı');
   } catch (err) {
+    // Ekran kapanınca telefon ağı/isteği kesebilir; sunucudaki tarama sürer.
+    // Tarama sürerken tek bir başarısız sorguyu "tarama bitti" diye yorumlama:
+    // son durumu koru ve biraz sonra yeniden dene.
+    if (state.security?.scanning && state.authenticated) {
+      scheduleSecPoll(2500);
+      return;
+    }
     state.security = { ...(state.security || {}), scanning: false };
     state.securityError = err.message || 'Güvenlik raporu yüklenemedi';
     state.securityLoaded = true;
@@ -730,6 +761,7 @@ async function startSecurityScan() {
 }
 
 export function bindSecurityEvents() {
+  bindSecurityWake();
   if (!isWinVisible('security')) {
     if (secPollTimer) {
       clearTimeout(secPollTimer);

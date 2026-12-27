@@ -89,7 +89,7 @@ func (s *Server) handleSystemReboot(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 	jobID := s.jobs.Start("system-reboot", "Sunucu yeniden başlatılıyor", "system")
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
 	defer cancel()
 	err := system.RebootHost(ctx, pw)
 	s.jobs.Finish(jobID, "", err)
