@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-labelledby="title desc">
+<title id="title">Alcove — uygulama ikonu</title><desc id="desc">Kemerli kişisel alan ve üç renkli sütun: uygulamalar, veriler ve sistem kaynakları.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#20384E"/><stop offset="1" stop-color="#25203F"/></linearGradient>
+<linearGradient id="outline" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#BAE6FD"/><stop offset="1" stop-color="#818CF8"/></linearGradient>
+</defs>
+<rect x="3" y="3" width="154" height="154" rx="39" fill="url(#bg)" stroke="#475569" stroke-width="1.5"/>
+<rect x="8" y="8" width="144" height="144" rx="34" fill="none" stroke="#FFFFFF" stroke-opacity=".07"/>
+<path d="M37 119 V70 C37 51 55 34 80 20 C105 34 123 51 123 70 V119" fill="none" stroke="url(#outline)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="52" y="79" width="14" height="40" rx="4" fill="#7DD3FC"/><rect x="73" y="61" width="14" height="58" rx="4" fill="#A78BFA"/><rect x="94" y="88" width="14" height="31" rx="4" fill="#5EEAD4"/>
+</svg>

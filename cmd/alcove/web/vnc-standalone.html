@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Alcove — Uzak Masaüstü</title>
+<style>
+  :root { color-scheme: dark; --bg:#070b14; --panel:#111827; --border:#263244; --fg:#e5edf8; --fg2:#94a3b8; --accent:#38bdf8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: #0d1422; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .bar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .title { font-weight: 700; max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status { font-size: 12px; color: var(--fg2); display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block; }
+  .dot.ok { background: #34d399; } .dot.warn { background: #fbbf24; } .dot.err { background: #f87171; }
+  button { background: #172033; color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #0ea5e9; border-color: #0ea5e9; color: #04121c; font-weight: 700; }
+  input { background: #0b1120; color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font: inherit; min-width: 0; }
+  #stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #02050b; overflow: hidden; }
+  #screen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: auto; outline: none; touch-action: none; }
+  #host { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  #host canvas { outline: none; max-width: 100%; }
+  #auth { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(3, 7, 18, .78); backdrop-filter: blur(10px); }
+  #auth.open { display: flex; }
+  .auth-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; width: min(340px, 92vw); display: flex; flex-direction: column; gap: 10px; }
+  .auth-card h2 { margin: 0; font-size: 16px; }
+  .err { color: #f87171; font-size: 12px; }
+  .dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgba(3, 7, 18, .72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .dialog-backdrop[hidden] { display: none; }
+  .dialog-card { width: min(440px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, .45); }
+  .dialog-card h2 { margin: 0; font-size: 15px; }
+  .dialog-card textarea { width: 100%; min-height: 96px; resize: vertical; background: #0b1120; color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font: inherit; }
+  .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; }
+  @media (max-width: 600px) { .dialog-foot button { flex: 1; min-height: 44px; } }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="bar-group">
+      <span class="title" id="title">Uzak Masaüstü</span>
+      <span class="status"><span class="dot" id="dot"></span><span id="status">Bağlanıyor…</span></span>
+    </div>
+    <div class="bar-group">
+      <button id="btn-fit" class="primary">Sığdır</button>
+      <button id="btn-cad">Ctrl+Alt+Del</button>
+      <button id="btn-paste">Panodan Gönder</button>
+      <button id="btn-copy">Gelen Panoyu Kopyala</button>
+      <button id="btn-full">Tam Ekran</button>
+      <button id="btn-reconnect" style="display:none">Yeniden Bağlan</button>
+    </div>
+  </div>
+  <div id="stage">
+    <div id="screen" tabindex="0"><div id="host"></div></div>
+    <div id="auth">
+      <form class="auth-card" id="auth-form">
+        <h2>VNC Parolası Gerekli</h2>
+        <div class="err" id="auth-err"></div>
+        <input type="password" id="auth-pass" placeholder="VNC parolası" autocomplete="off" />
+        <button type="submit" class="primary">Bağlan</button>
+      </form>
+    </div>
+  </div>
+  <div id="vnc-dialog" class="dialog-backdrop" hidden>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="vnc-dialog-title">
+      <h2 id="vnc-dialog-title">Uzak panoya gönderilecek metin</h2>
+      <textarea id="vnc-dialog-input" placeholder="Metni buraya yazın…" autocomplete="off" spellcheck="false"></textarea>
+      <div class="dialog-foot">
+        <button type="button" id="vnc-dialog-cancel">İptal</button>
+        <button type="button" class="primary" id="vnc-dialog-ok">Gönder</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/vnc-standalone.js"></script>
+</body>
+</html>

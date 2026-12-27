@@ -1,0 +1,3 @@
+noVNC 1.5.0 + bundled pako (MPL-2.0 / MIT)
+Corresponding source: https://github.com/akdrhmz/alcove/tree/develop/third_party/novnc
+Bundle: esbuild 0.28.2 --bundle --format=esm --target=es2022 --minify --legal-comments=inline

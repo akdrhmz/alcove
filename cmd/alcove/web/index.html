@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr" data-theme="dark" data-accent="sky" data-wallpaper="aurora">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Alcove — Ev Sunucusu Masaüstü</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/alcove.svg" />
+  <link rel="manifest" href="/manifest.webmanifest?v=4" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/alcove-180.png" />
+  <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
+  <link rel="preload" href="/fonts/term-regular.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/term-bold.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/app.css?v=pkg217" />
+</head>
+<body>
+  <div id="wallpaper-layer" class="wallpaper-layer" aria-hidden="true"></div>
+  <div id="wallpaper-dim" class="wallpaper-dim" aria-hidden="true"></div>
+  <div id="app" class="app-boot">
+    <div class="boot-spinner" aria-label="Yükleniyor"></div>
+  </div>
+  <div id="modal-root" aria-live="polite"></div>
+  <div id="toast-root" aria-live="polite"></div>
+  <script src="/vendor/xterm/xterm.js"></script>
+  <script src="/vendor/xterm/addon-fit.js"></script>
+  <script type="module" src="/app.js?v=pkg217"></script>
+</body>
+</html>

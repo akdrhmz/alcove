@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Google Drive Bağlantı Rehberi — Alcove</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #070b14;
+    --bg2: #0b1322;
+    --panel: rgba(17, 27, 45, .82);
+    --panel-solid: #111b2d;
+    --border: rgba(148, 163, 184, .2);
+    --border-strong: rgba(148, 163, 184, .34);
+    --fg: #e9f0fb;
+    --fg2: #a3b1c6;
+    --fg3: #7787a1;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --code-bg: rgba(2, 6, 23, .55);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    min-height: 100%;
+    background:
+      radial-gradient(900px 520px at 10% -10%, rgba(56, 189, 248, .18), transparent 65%),
+      radial-gradient(760px 480px at 92% 8%, rgba(129, 140, 248, .17), transparent 60%),
+      linear-gradient(180deg, #070b14 0%, #081120 55%, #070b14 100%);
+    color: var(--fg);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .page { width: min(1080px, calc(100% - 32px)); margin: 0 auto; padding: 28px 0 64px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 34px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--fg); font-weight: 700; letter-spacing: -.01em; }
+  .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+    background: linear-gradient(135deg, rgba(56,189,248,.28), rgba(129,140,248,.24));
+    border: 1px solid rgba(56,189,248,.36); box-shadow: 0 8px 24px rgba(56,189,248,.12);
+  }
+  .brand small { display: block; font-weight: 500; color: var(--fg3); font-size: 11px; }
+  .back-link {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px;
+    border-radius: 10px; border: 1px solid var(--border); background: rgba(17,27,45,.55);
+    color: var(--fg2); font-size: 13px; font-weight: 600;
+  }
+  .back-link:hover { border-color: var(--border-strong); color: var(--fg); text-decoration: none; }
+  .hero {
+    position: relative; overflow: hidden;
+    padding: 42px 40px;
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    background: linear-gradient(135deg, rgba(14, 27, 48, .92), rgba(12, 18, 34, .86));
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255,255,255,.06);
+    margin-bottom: 30px;
+  }
+  .hero::after {
+    content: ""; position: absolute; right: -120px; top: -150px; width: 440px; height: 440px;
+    background: radial-gradient(circle, rgba(56,189,248,.20), transparent 65%);
+    pointer-events: none;
+  }
+  .hero-grid { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(240px, .75fr); gap: 32px; align-items: center; }
+  .kicker { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 12px; }
+  h1 { margin: 0 0 12px; font-size: clamp(30px, 4.2vw, 46px); line-height: 1.08; letter-spacing: -.035em; }
+  .hero p { margin: 0; color: var(--fg2); font-size: 16px; max-width: 620px; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 42px; padding: 0 16px; border-radius: 11px;
+    border: 1px solid var(--border-strong); background: rgba(255,255,255,.04);
+    color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--accent); text-decoration: none; }
+  .btn-primary { background: linear-gradient(135deg, #38bdf8, #0ea5e9); border-color: transparent; color: #04121c; }
+  .hero-visual { display: flex; justify-content: center; }
+  .hero-card {
+    width: min(260px, 100%); padding: 18px; border-radius: 18px;
+    border: 1px solid var(--border); background: rgba(8, 15, 28, .8);
+    box-shadow: 0 18px 50px rgba(0,0,0,.35);
+  }
+  .hero-card .line { height: 9px; border-radius: 99px; background: rgba(148,163,184,.18); margin: 9px 0; }
+  .hero-card .line.short { width: 55%; }
+  .hero-card .line.blue { background: linear-gradient(90deg, rgba(56,189,248,.75), rgba(129,140,248,.55)); width: 70%; }
+  .hero-card .cred {
+    margin-top: 14px; padding: 12px; border-radius: 12px; background: rgba(56,189,248,.08);
+    border: 1px solid rgba(56,189,248,.24);
+  }
+  .hero-card .cred span { display: block; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #9bd7ee; word-break: break-all; }
+  .hero-card .cred span + span { margin-top: 7px; color: #b7c4ff; }
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .toc {
+    position: sticky; top: 18px; padding: 16px; border-radius: 18px;
+    border: 1px solid var(--border); background: var(--panel);
+    backdrop-filter: blur(12px);
+  }
+  .toc h2 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--fg3); }
+  .toc a { display: flex; gap: 8px; padding: 7px 8px; border-radius: 9px; color: var(--fg2); font-size: 13px; font-weight: 500; }
+  .toc a:hover { background: rgba(255,255,255,.05); color: var(--fg); text-decoration: none; }
+  .toc .num { color: var(--accent); font: 700 11px/1.6 ui-monospace, monospace; min-width: 16px; }
+  .steps { display: flex; flex-direction: column; gap: 16px; }
+  .step {
+    border: 1px solid var(--border); border-radius: 20px;
+    background: var(--panel); backdrop-filter: blur(12px);
+    padding: 22px; scroll-margin-top: 18px;
+  }
+  .step-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+  .step-no {
+    flex: 0 0 auto; width: 32px; height: 32px; border-radius: 10px;
+    display: grid; place-items: center; font: 700 13px/1 ui-monospace, monospace;
+    color: var(--accent); background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.26);
+  }
+  .step h3 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
+  .step .lead { margin: 2px 0 0; color: var(--fg2); font-size: 13px; }
+  .step p { margin: 8px 0; color: var(--fg2); }
+  .step p strong { color: var(--fg); }
+  .step-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, .8fr); gap: 18px; align-items: center; }
+  ul.clean { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  ul.clean li { position: relative; padding-left: 18px; color: var(--fg2); font-size: 13.5px; }
+  ul.clean li::before { content: "✓"; position: absolute; left: 0; color: var(--ok); font-weight: 700; }
+  .mock {
+    border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+    background: #0b1425; box-shadow: 0 12px 34px rgba(0,0,0,.25); font-size: 11px;
+  }
+  .mock-bar { display: flex; align-items: center; gap: 5px; padding: 8px 10px; background: #111c30; border-bottom: 1px solid var(--border); }
+  .mock-dot { width: 7px; height: 7px; border-radius: 50%; background: #334155; }
+  .mock-dot.r { background: #f87171; } .mock-dot.y { background: #fbbf24; } .mock-dot.g { background: #34d399; }
+  .mock-title { margin-left: 5px; color: var(--fg3); font-size: 10px; }
+  .mock-body { padding: 12px; }
+  .mock-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 9px; border-radius: 9px; background: rgba(148,163,184,.07); margin-bottom: 7px; }
+  .mock-row:last-child { margin-bottom: 0; }
+  .mock-label { color: #cbd5e1; font-weight: 600; }
+  .mock-sub { color: #75859c; font-size: 10px; margin-top: 2px; }
+  .mock-btn { padding: 5px 9px; border-radius: 7px; background: #0ea5e9; color: #04121c; font-weight: 700; white-space: nowrap; }
+  .mock-btn.ghost { background: transparent; border: 1px solid var(--border-strong); color: #cbd5e1; }
+  .mock-input { padding: 7px 9px; border-radius: 8px; background: #07101f; border: 1px solid var(--border); color: #9fb1c8; font-family: ui-monospace, monospace; font-size: 10px; word-break: break-all; margin-top: 6px; }
+  .callout {
+    display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px;
+    border: 1px solid rgba(251,191,36,.3); background: rgba(251,191,36,.07);
+    color: #e9d5a6; font-size: 13px; margin-top: 12px;
+  }
+  .callout.info { border-color: rgba(56,189,248,.28); background: rgba(56,189,248,.07); color: #bfe7f7; }
+  .callout strong { color: #fff3d0; }
+  .callout.info strong { color: #e5f7ff; }
+  .links-box {
+    margin-top: 26px; padding: 20px 22px; border-radius: 20px;
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .links-box h3 { margin: 0 0 12px; font-size: 17px; }
+  .link-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+  .link-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--border); background: rgba(255,255,255,.025); color: var(--fg2); font-size: 13px; }
+  .link-item:hover { border-color: var(--accent); color: var(--fg); text-decoration: none; }
+  .link-item span:last-child { color: var(--accent); }
+  .footer { margin-top: 28px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; color: var(--fg3); font-size: 12px; }
+  code {
+    padding: 2px 6px; border-radius: 6px; background: var(--code-bg); border: 1px solid var(--border);
+    color: #bfe7f7; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--fg2); font-size: 11px; }
+  @media (max-width: 860px) {
+    .hero { padding: 28px 22px; }
+    .hero-grid { grid-template-columns: 1fr; }
+    .hero-visual { display: none; }
+    .layout { grid-template-columns: 1fr; }
+    .toc { position: static; display: flex; flex-wrap: wrap; gap: 4px; }
+    .toc h2 { width: 100%; margin-bottom: 4px; }
+    .step-grid { grid-template-columns: 1fr; }
+    .link-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 480px) {
+    .page { width: min(100% - 20px, 1080px); padding-top: 14px; }
+    .step { padding: 17px; border-radius: 16px; }
+    .hero { border-radius: 20px; padding: 24px 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" stroke="#7dd3fc" stroke-width="1.6"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9" stroke="#a5b4fc" stroke-width="1.4"/></svg>
+      </span>
+      <span>Alcove<small>Bulut bağlantı rehberi</small></span>
+    </a>
+    <a class="back-link" href="/">← Alcove'a dön</a>
+  </div>
+
+  <section class="hero">
+    <div class="hero-grid">
+      <div>
+        <div class="kicker">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="m12 3 3 6 7 1-5 5 1.2 7L12 18.8 5.8 22 7 15 2 10l7-1 3-6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          Google Drive · kendi OAuth istemcin
+        </div>
+        <h1>Client ID ve Client Secret nasıl alınır?</h1>
+        <p>rclone'ın ortak Google giriş uygulaması zaman zaman <code>rate_limit_exceeded</code> verir. Kendi Google Cloud projenle 5 dakikada kendi OAuth istemcini oluştur; Alcove'daki Google Drive bağlantısı kalıcı ve sınırları sana ait olsun.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console'u Aç ↗</a>
+          <a class="btn" href="#adim-1">Adım adım başla</a>
+        </div>
+      </div>
+      <div class="hero-visual" aria-hidden="true">
+        <div class="hero-card">
+          <div class="line blue"></div>
+          <div class="line"></div>
+          <div class="line short"></div>
+          <div class="cred">
+            <span>Client ID<br>xxxx.apps.googleusercontent.com</span>
+            <span>Client Secret<br>••••••••••••••••••••</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Adımlar">
+      <h2>Adımlar</h2>
+      <a href="#adim-1"><span class="num">01</span> Proje oluştur</a>
+      <a href="#adim-2"><span class="num">02</span> Drive API'yi aç</a>
+      <a href="#adim-3"><span class="num">03</span> OAuth ekranı</a>
+      <a href="#adim-4"><span class="num">04</span> Test kullanıcısı</a>
+      <a href="#adim-5"><span class="num">05</span> Client oluştur</a>
+      <a href="#adim-6"><span class="num">06</span> Alcove'a bağla</a>
+      <a href="#notlar"><span class="num">!</span> Önemli notlar</a>
+      <a href="#linkler"><span class="num">↗</span> Tüm linkler</a>
+    </nav>
+
+    <main class="steps">
+      <article class="step" id="adim-1">
+        <div class="step-head">
+          <span class="step-no">01</span>
+          <div><h3>Google Cloud'da proje oluştur</h3><p class="lead">Drive'ı bağlayacağın Google hesabıyla giriş yap.</p></div>
+        </div>
+        <div class="step-grid">
+          <div>
+            <p><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Yeni proje oluştur</a> sayfasını aç. Üstteki proje seçicisinden <strong>New Project / Yeni Proje</strong> de seçebilirsin.</p>
+            <ul class="clean">
+              <li>Proje adı: <code>Alcove Drive</code> (serbest)</li>
+              <li>Kuruluş / konum: varsayılan kalabilir</li>
+              <li><strong>Create / Oluştur</strong>'a bas ve birkaç saniye bekle</li>
+            </ul>
+            <div class="callout info"><span>ℹ️</span><div>Zaten bir Google Cloud projen varsa yeni proje açmadan onu da kullanabilirsin.</div></div>
+          </div>
+          <div class="mock" aria-hidden="true">
+            <div class="mock-bar"><span class="mock-dot r"></span><span class="mock-dot y"></span><span class="mock-dot g"></span><span class="mock-title">Google Cloud Console</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><div><div class="mock-label">Project name</div><div class="mock-sub">Alcove Drive</div></div><span class="mock-btn">Create</span></div>
+              <div class="mock-row"><div><div class="mock-label">Location</div><div class="mock-sub">No organization</div></div><span class="mock-btn ghost">Select</span></div>
+              <div class="mock-row"><div><div class="mock-label">New Project</div><div class="mock-sub">Proje oluşturuluyor…</div></div><span class="mock-btn ghost">OK</span></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="step" id="adim-2">
+        <div class="step-head">
+          <span class="step-no">02</span>
+          <div><h3>Google Drive API'yi etkinleştir</h3><p class="lead">Alcove'un dosyaları okuyabilmesi için API açık olmalı.</p></div>
+        </div>
+        <div class="step-grid">
+          <div>
+            <p><a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">Google Drive API</a> sayfasını aç. Projenin seçili olduğundan emin ol ("Alcove Drive").</p>
+            <ul class="clean">
+              <li><strong>Enable / Etkinleştir</strong> düğmesine bas</li>
+              <li>Birkaç saniye sonra "API enabled" mesajını görürsün</li>
+            </ul>
+            <div class="callout info"><span>ℹ️</span><div>Soldaki menüden <strong>APIs &amp; Services → Library</strong> yolunu da kullanabilirsin.</div></div>
+          </div>
+          <div class="mock" aria-hidden="true">
+            <div class="mock-bar"><span class="mock-dot r"></span><span class="mock-dot y"></span><span class="mock-dot g"></span><span class="mock-title">API Library</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><div><div class="mock-label">Google Drive API</div><div class="mock-sub">Google Enterprise API</div></div><span class="mock-btn">Enable</span></div>
+              <div class="mock-row"><div><div class="mock-label">Google Drive API</div><div class="mock-sub">API enabled ✓</div></div><span class="mock-btn ghost">Manage</span></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="step" id="adim-3">
+        <div class="step-head">
+          <span class="step-no">03</span>
+          <div><h3>OAuth izin ekranını doldur</h3><p class="lead">Uygulamanın adı, e-postası ve izin kapsamı.</p></div>
+        </div>
+        <div class="step-grid">
+          <div>
+            <p><a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noopener noreferrer">OAuth consent screen</a> sayfasını aç.</p>
+            <ul class="clean">
+              <li>User Type: <strong>External</strong> (kurumsal Workspace hesabı değilse) → Create</li>
+              <li>App name: <code>Alcove Drive</code>; support e-postası: kendi Gmail'in</li>
+              <li>Developer contact: kendi Gmail'in → <strong>Save and Continue</strong></li>
+              <li><strong>Scopes</strong> adımında <code>https://www.googleapis.com/auth/drive</code> ekle (rclone'ın kullandığı kapsam)</li>
+              <li><strong>Test users</strong> adımında kendi Gmail adresini ekle → Save</li>
+            </ul>
+            <div class="callout"><span>⚠️</span><div><strong>Testing modu uyarısı:</strong> Uygulama "Testing" aşamasındayken Google, yenileme jetonlarını 7 gün sonra sonlandırabilir. Kalıcı kullanım için son adımda <strong>Publish app / Yayınla</strong> yap.</div></div>
+          </div>
+          <div class="mock" aria-hidden="true">
+            <div class="mock-bar"><span class="mock-dot r"></span><span class="mock-dot y"></span><span class="mock-dot g"></span><span class="mock-title">OAuth consent screen</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><div><div class="mock-label">User type</div><div class="mock-sub">External</div></div><span class="mock-btn ghost">Edit</span></div>
+              <div class="mock-row"><div><div class="mock-label">App name</div><div class="mock-sub">Alcove Drive</div></div><span class="mock-btn ghost">Edit</span></div>
+              <div class="mock-row"><div><div class="mock-label">Scopes</div><div class="mock-sub">…/auth/drive</div></div><span class="mock-btn ghost">Add</span></div>
+              <div class="mock-row"><div><div class="mock-label">Test users</div><div class="mock-sub">ornek.kullanici@gmail.com</div></div><span class="mock-btn ghost">Add</span></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="step" id="adim-4">
+        <div class="step-head">
+          <span class="step-no">04</span>
+          <div><h3>Kendi hesabını test kullanıcısı yap</h3><p class="lead">Testing modunda giriş yapabilmek için izin listesi.</p></div>
+        </div>
+        <div class="step-grid">
+          <div>
+            <p>OAuth consent screen'de <strong>Test users</strong> bölümüne gel; <strong>Add users</strong> ile Drive'ı bağlayacağın Gmail adresini ekle.</p>
+            <ul class="clean">
+              <li>Adresi tam yaz: <code>ornek@gmail.com</code></li>
+              <li><strong>Save</strong> de; liste satırında göründüğünü kontrol et</li>
+              <li>Uygulamayı yayınladıysan (Production) bu adım zorunlu değil</li>
+            </ul>
+          </div>
+          <div class="mock" aria-hidden="true">
+            <div class="mock-bar"><span class="mock-dot r"></span><span class="mock-dot y"></span><span class="mock-dot g"></span><span class="mock-title">Test users</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><div><div class="mock-label">ornek.kullanici@gmail.com</div><div class="mock-sub">Test user</div></div><span class="mock-btn ghost">Remove</span></div>
+              <div class="mock-row"><div><div class="mock-label">Add users</div><div class="mock-sub">E-posta adresi</div></div><span class="mock-btn">Add</span></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="step" id="adim-5">
+        <div class="step-head">
+          <span class="step-no">05</span>
+          <div><h3>OAuth Client ID + Secret oluştur</h3><p class="lead">Asıl anahtarlar burada; bilgisayarlı masaüstü uygulaması seç.</p></div>
+        </div>
+        <div class="step-grid">
+          <div>
+            <p><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials</a> sayfasını aç:</p>
+            <ul class="clean">
+              <li><strong>+ Create credentials → OAuth client ID</strong></li>
+              <li>Application type: <strong>Desktop app</strong></li>
+              <li>Name: <code>Alcove rclone</code> → <strong>Create</strong></li>
+              <li>Açılan pencerede <strong>Client ID</strong> ve <strong>Client Secret</strong>'i kopyala</li>
+            </ul>
+            <div class="callout info"><span>ℹ️</span><div>Desktop app türünde yönlendirme adresi eklemen gerekmez. rclone'ın kullandığı adres zaten <code>http://127.0.0.1:53682/</code>.</div></div>
+            <div class="callout"><span>🔐</span><div>Client Secret'ı kimseyle paylaşma, ekran görüntüsüne koyma. Alcove onu kalıcı olarak saklamaz; yalnız bağlantı kurulurken kullanılır.</div></div>
+          </div>
+          <div class="mock" aria-hidden="true">
+            <div class="mock-bar"><span class="mock-dot r"></span><span class="mock-dot y"></span><span class="mock-dot g"></span><span class="mock-title">Create OAuth client ID</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><div><div class="mock-label">Application type</div><div class="mock-sub">Desktop app</div></div><span class="mock-btn ghost">▾</span></div>
+              <div class="mock-row"><div><div class="mock-label">Name</div><div class="mock-sub">Alcove rclone</div></div></div>
+              <div class="mock-row"><div style="width:100%"><div class="mock-label">Client ID</div><div class="mock-input">1234567890-xxxx.apps.googleusercontent.com</div></div></div>
+              <div class="mock-row"><div style="width:100%"><div class="mock-label">Client secret</div><div class="mock-input">GOCSPX-••••••••••••••••••</div></div></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="step" id="adim-6">
+        <div class="step-head">
+          <span class="step-no">06</span>
+          <div><h3>Alcove'a yapıştır ve bağlan</h3><p class="lead">İki değeri sihirbaza koy; gerisini Alcove halleder.</p></div>
+        </div>
+        <div class="step-grid">
+          <div>
+            <ul class="clean">
+              <li>Alcove → <strong>Dosyalar → Bulut Sürücüsü Bağla → Google Drive</strong></li>
+              <li>"Google rate_limit_exceeded..." bölümünü aç; Client ID ve Client Secret'ı yapıştır</li>
+              <li><strong>Tarayıcıda Giriş Linki Oluştur</strong>'a bas</li>
+              <li>Google hesabınla giriş yap; izin ekranında "Advanced → Go to Alcove Drive (unsafe)" seçeneğini kullan</li>
+              <li>Tarayıcı <code>127.0.0.1:53682</code> hatası verince adres çubuğundaki tam bağlantıyı kopyala</li>
+              <li>Alcove'daki 3. adıma yapıştır → <strong>Bağlantıyı Tamamla</strong></li>
+            </ul>
+            <div class="callout info"><span>💡</span><div>Bağlantı tamamlandıktan sonra Client bilgileri rclone yapılandırmasında saklanır; Google Drive'ın sonraki jeton yenilemeleri de sorunsuz çalışır.</div></div>
+          </div>
+          <div class="mock" aria-hidden="true">
+            <div class="mock-bar"><span class="mock-dot r"></span><span class="mock-dot y"></span><span class="mock-dot g"></span><span class="mock-title">Alcove · Bulut Bağla</span></div>
+            <div class="mock-body">
+              <div class="mock-row"><div><div class="mock-label">Google Drive</div><div class="mock-sub">Client ID + Secret</div></div><span class="mock-btn ghost">Doldur</span></div>
+              <div class="mock-row"><div style="width:100%"><div class="mock-label">Bağlantı adı</div><div class="mock-input">gdrive</div></div></div>
+              <div class="mock-row"><div><div class="mock-label">Adım 2 — Giriş Yap</div><div class="mock-sub">Google ile giriş ↗</div></div><span class="mock-btn">Başla</span></div>
+              <div class="mock-row"><div><div class="mock-label">Adım 3 — Yönlendirme</div><div class="mock-sub">http://127.0.0.1:53682/?...</div></div><span class="mock-btn">Bağlan</span></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <section class="step" id="notlar">
+        <div class="step-head">
+          <span class="step-no">!</span>
+          <div><h3>Önemli notlar</h3><p class="lead">Bağlantıyı kullanırken sık görülen takılmalar.</p></div>
+        </div>
+        <ul class="clean">
+          <li><strong>Testing → 7 gün:</strong> Uygulama Testing aşamasında kalırsa yenileme jetonu 7 günde sonlanabilir. OAuth consent screen'de <strong>Publish app</strong> yap (doğrulama gerekmeden kişisel kullanımda uyarıyla çalışır).</li>
+          <li><strong>403 rate_limit_exceeded:</strong> Bu hata rclone'ın ortak istemcisinin Google kotası dolduğunda görülür; kendi Client ID + Secret'ını kullanınca bu kotadan bağımsız olursun.</li>
+          <li><strong>Access blocked / erişim engellendi:</strong> Hesabın test kullanıcısı listesinde olduğundan emin ol; uygulama Production'daysa OAuth consent ekranı yayınlanmış olmalı.</li>
+          <li><strong>Bağlantı adı:</strong> 2–32 karakter; harf, rakam, tire veya alt çizgi. Örnek: <code>gdrive</code>.</li>
+          <li><strong>Birden fazla hesap:</strong> Aynı Client ile farklı adlarla (ör. <code>gdrive-is</code>) ikinci bir Google hesabı da ekleyebilirsin.</li>
+        </ul>
+      </section>
+
+      <section class="links-box" id="linkler">
+        <h3>Doğrudan Google Cloud linkleri</h3>
+        <div class="link-grid">
+          <a class="link-item" href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer"><span>Google Cloud Console</span><span>↗</span></a>
+          <a class="link-item" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer"><span>Yeni proje oluştur</span><span>↗</span></a>
+          <a class="link-item" href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer"><span>Google Drive API</span><span>↗</span></a>
+          <a class="link-item" href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noopener noreferrer"><span>OAuth consent screen</span><span>↗</span></a>
+          <a class="link-item" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer"><span>Credentials / Client ID</span><span>↗</span></a>
+          <a class="link-item" href="https://rclone.org/drive/" target="_blank" rel="noopener noreferrer"><span>rclone Google Drive belgesi</span><span>↗</span></a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="footer">
+    <span>Alcove · Google Drive OAuth rehberi</span>
+    <span><a href="/">Alcove'a dön</a></span>
+  </div>
+</div>
+</body>
+</html>

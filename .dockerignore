@@ -1,0 +1,10 @@
+.git
+.github
+gelistirme
+data
+dist
+alcove
+*.log
+README.md
+Makefile
+docker-compose.yml

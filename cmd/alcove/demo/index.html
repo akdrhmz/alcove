@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light"><meta name="robots" content="noindex">
+<title>Alcove — Örnek masaüstü</title>
+<link rel="icon" href="/alcove.svg" type="image/svg+xml"><link rel="stylesheet" href="/demo.css"><script type="module" src="/demo.js"></script>
+</head>
+<body>
+<header class="bar"><img src="/alcove.svg" width="32" height="32" alt=""><strong>Alcove</strong><span>Kısıtlı demo</span></header>
+<main>
+  <div class="intro"><h1>Örnek masaüstü</h1><p>Gerçek bir sunucuya bağlı değilsin. Mağazayı, örnek dosyaları ve temaları dene.</p></div>
+  <dl class="gauges" aria-label="Örnek sistem durumu"><div><dt>İşlemci</dt><dd>%14</dd><meter min="0" max="100" value="14" aria-label="İşlemci kullanımı">%14</meter></div><div><dt>Bellek</dt><dd>%28</dd><meter min="0" max="100" value="28" aria-label="Bellek kullanımı">%28</meter></div><div><dt>Disk</dt><dd>%42</dd><meter min="0" max="100" value="42" aria-label="Disk kullanımı">%42</meter></div></dl>
+  <nav class="dock" aria-label="Masaüstü uygulamaları">
+    <button data-open="store"><span data-icon="store"></span>Mağaza</button>
+    <button data-open="files"><span data-icon="folder"></span>Dosyalar</button>
+    <button data-open="themes"><span data-icon="settings"></span>Görünüm</button>
+  </nav>
+  <p class="limit">Yalnız örnek veri · Kurulum, dosya yazma ve sistem yönetimi kapalı.</p>
+</main>
+<dialog aria-labelledby="panel-title"><header class="window-bar"><h2 id="panel-title"></h2><form method="dialog"><button>Kapat</button></form></header><div class="panel"></div></dialog>
+<template id="store"><label class="search">Uygulama ara <input type="search" id="search" placeholder="Ör. Jellyfin"></label><ul class="items"><li><details><summary>Jellyfin <span>Medya</span></summary><p>Filmlerini ve dizilerini kendi sunucunda bir araya getirir.</p></details></li><li><details><summary>Paperless-ngx <span>Belgeler</span></summary><p>Taranmış belgelerini düzenler ve metin içinde arama yapar.</p></details></li><li><details><summary>Uptime Kuma <span>İzleme</span></summary><p>Hangi servislerin erişilebilir olduğunu gösterir.</p></details></li></ul><p class="empty" role="status" hidden>Sonuç yok. Başka bir ad dene.</p></template>
+<template id="files"><ul class="items"><li><details><summary>Belgeler <span>Klasör</span></summary><details class="file"><summary>Başlangıç.txt</summary><p>Bu örnek, Alcove Dosyalar ile klasör gezintisini gösterir. Gerçek dosyalar bağlanmaz.</p></details></details></li><li><details><summary>Projeler <span>Klasör</span></summary><details class="file"><summary>Kontrol listesi.txt</summary><p>Servisleri gözden geçir. Boş alanı kontrol et. Bir yedek al.</p></details></details></li></ul></template>
+<template id="themes"><fieldset><legend>Renk düzeni</legend><label><input type="radio" name="theme" value="dark"> Koyu cam</label><label><input type="radio" name="theme" value="light"> Açık cam</label></fieldset><p>Bu seçim yalnız açık sayfayı etkiler.</p></template>
+</body>
+</html>

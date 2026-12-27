@@ -1,0 +1,30 @@
+services:
+  alcove:
+    build: .
+    image: ghcr.io/akdrhmz/alcove:latest
+    container_name: alcove
+    restart: unless-stopped
+    # Publish on loopback only: reach the admin console through a reverse
+    # proxy (TLS) instead of exposing plain HTTP on every host interface.
+    # Inside the container Alcove listens on 0.0.0.0:8080 so the mapping works.
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Run as the unprivileged host user that owns ./data and /home. Set
+    # ALCOVE_UID/ALCOVE_GID and DOCKER_GID (stat -c %g /var/run/docker.sock)
+    # to match your host; DOCKER_GID grants access to the Docker socket.
+    user: "${ALCOVE_UID:-1000}:${ALCOVE_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-999}"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - ALCOVE_LISTEN=0.0.0.0:8080
+      - ALCOVE_DATA_DIR=/data
+      - ALCOVE_FILES_ROOT=/files
+      - TZ=Europe/Istanbul
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/data
+      # The file manager needs the home tree; narrow this to a subdirectory if
+      # Alcove does not need the whole /home.
+      - /home:/files
