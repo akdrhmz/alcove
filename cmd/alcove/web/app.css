@@ -5144,6 +5144,62 @@ html.vnc-pseudo-active .os-window { backdrop-filter: none; -webkit-backdrop-filt
   .vnc-stage.vnc-pseudo-full, .novnc-stage.vnc-pseudo-full { padding: 6px; }
 }
 
+/* Telefon tam ekranı: araç çubuğu tek satır (yatay kaydırmalı), uzak ekran alanı öncelikli. */
+@media (pointer: coarse) {
+  .novnc-stage:fullscreen .novnc-toolbar,
+  .novnc-stage.vnc-pseudo-full .novnc-toolbar,
+  .vnc-stage:fullscreen .vnc-toolbar,
+  .vnc-stage.vnc-pseudo-full .vnc-toolbar {
+    flex-direction: row; align-items: center; flex-wrap: nowrap;
+    gap: 6px; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .novnc-stage:fullscreen .novnc-toolbar::-webkit-scrollbar,
+  .novnc-stage.vnc-pseudo-full .novnc-toolbar::-webkit-scrollbar,
+  .vnc-stage:fullscreen .vnc-toolbar::-webkit-scrollbar,
+  .vnc-stage.vnc-pseudo-full .vnc-toolbar::-webkit-scrollbar { display: none; }
+  .novnc-stage:fullscreen .novnc-toolbar-group,
+  .novnc-stage.vnc-pseudo-full .novnc-toolbar-group,
+  .vnc-stage:fullscreen .vnc-tb-title,
+  .vnc-stage:fullscreen .vnc-tb-actions,
+  .vnc-stage.vnc-pseudo-full .vnc-tb-title,
+  .vnc-stage.vnc-pseudo-full .vnc-tb-actions { flex-wrap: nowrap; min-width: max-content; }
+  .novnc-stage:fullscreen .novnc-toolbar-group.novnc-tb-actions,
+  .novnc-stage.vnc-pseudo-full .novnc-toolbar-group.novnc-tb-actions,
+  .vnc-stage:fullscreen .vnc-tb-actions,
+  .vnc-stage.vnc-pseudo-full .vnc-tb-actions { display: flex; flex-wrap: nowrap; }
+  .novnc-stage:fullscreen .novnc-toolbar .btn,
+  .novnc-stage.vnc-pseudo-full .novnc-toolbar .btn,
+  .vnc-stage:fullscreen .vnc-toolbar .btn,
+  .vnc-stage.vnc-pseudo-full .vnc-toolbar .btn {
+    flex: 0 0 auto; width: auto; min-height: 40px; padding: 0 10px;
+    white-space: nowrap; font-size: 12px;
+  }
+  .novnc-stage:fullscreen .novnc-title-wrap,
+  .novnc-stage.vnc-pseudo-full .novnc-title-wrap { display: none; }
+  .novnc-stage:fullscreen .novnc-desktop-only,
+  .novnc-stage.vnc-pseudo-full .novnc-desktop-only { display: none; }
+}
+
+/* Yatay tutulan telefon (kısa viewport): pencere içindeki VNC taşmasın. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .vnc-stage, .novnc-stage { min-height: 0; }
+  .vnc-frame-wrap, .vnc-frame, .novnc-wrap { min-height: 132px; }
+  .novnc-toolbar, .vnc-toolbar {
+    flex-direction: row; align-items: center; flex-wrap: nowrap;
+    gap: 6px; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .novnc-toolbar-group, .vnc-tb-title, .vnc-tb-actions { flex-wrap: nowrap; min-width: max-content; }
+  .novnc-toolbar-group.novnc-tb-actions, .vnc-tb-actions { display: flex; flex-wrap: nowrap; }
+  .novnc-toolbar .btn, .vnc-toolbar .btn {
+    flex: 0 0 auto; width: auto; min-height: 40px; padding: 0 10px;
+    white-space: nowrap; font-size: 12px;
+  }
+  .novnc-title-wrap { display: none; }
+  .vnc-desktop-only { display: none !important; }
+}
+
 
 /* ==========================================================================
    Ayarlar: ortak segment kontrolü ve anahtar düğmeleri

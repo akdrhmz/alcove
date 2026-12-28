@@ -1,7 +1,7 @@
-import { api, closeModal, confirmDialog, loadCoreData, render, showModal, toast } from "./app.js?v=pkg227";
-import { AVATAR_PRESETS, avatarHTML, esc, isWinVisible, state } from "./state.js?v=pkg227";
-import { readAvatarFile } from "./avatar-utils.js?v=pkg227";
-import { icon } from "/icons.js?v=pkg227";
+import { api, closeModal, confirmDialog, loadCoreData, render, showModal, toast } from "./app.js?v=pkg228";
+import { AVATAR_PRESETS, avatarHTML, esc, isWinVisible, state } from "./state.js?v=pkg228";
+import { readAvatarFile } from "./avatar-utils.js?v=pkg228";
+import { icon } from "/icons.js?v=pkg228";
 
 function fmtUserDate(value, empty = '—') {
   if (!value || String(value).startsWith('0001-01-01')) return empty;

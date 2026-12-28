@@ -2,6 +2,13 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.59 — 28 Aralık 2026
+
+- **Uzak Masaüstü telefonda tam ekran:** Telefonda "Tam Ekran" düğmesi artık ekranı yataya kilitleyip araç çubuğunu tek satıra indiriyor; 16:9 masaüstü dikey ekranda ince bir şerit gibi kalmıyor, alanı dolduruyor.
+- **Yatay telefon yerleşimi:** Telefon yatay tutulduğunda VNC penceresi taşmıyor; bağlantı ekranı pencere içine sığıyor.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.58 — 28 Aralık 2026
 
 - **Hatalar artık gizlenmiyor:** Güncelleme sayacı bir denetim okunamadığında 0 yerine uyarı gösteriyor; sunucuya ulaşılamadığı üst çubukta "Bağlantı koptu" olarak beliriyor; yedek durumunda okunamayan depolar ve eksik kapsam nedeniyle birlikte yazılıyor.

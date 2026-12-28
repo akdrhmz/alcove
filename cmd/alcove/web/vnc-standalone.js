@@ -1,5 +1,5 @@
 import RFB from '/vendor/novnc/rfb.js';
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from './vnc-touch.js?v=pkg227';
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from './vnc-touch.js?v=pkg228';
 
 const params = new URLSearchParams(location.search);
 const id = params.get('id') || '';
@@ -68,6 +68,15 @@ function promptVncClipboard() {
 function setStatus(kind, label) {
   $status.textContent = label;
   $dot.className = `dot ${kind === 'ok' ? 'ok' : kind === 'warn' ? 'warn' : kind === 'err' ? 'err' : ''}`;
+}
+
+// Dokunmatik cihazda tam ekran açılınca yatayı kilitle (dikeyde 16:9 masaüstü şerit kalıyor).
+function syncFullscreenOrientation() {
+  const o = typeof screen !== 'undefined' ? screen.orientation : null;
+  if (!o || typeof o.lock !== 'function') return;
+  if (!document.fullscreenElement) { try { o.unlock?.(); } catch {} return; }
+  if (!isCoarsePointer()) return;
+  Promise.resolve().then(() => o.lock('landscape')).catch(() => {});
 }
 
 if (!id) {
@@ -219,8 +228,9 @@ if (!id) {
     });
     document.getElementById('btn-full').addEventListener('click', () => {
       if (document.fullscreenElement) { const p = document.exitFullscreen?.(); p?.catch?.(() => {}); }
-      else document.documentElement.requestFullscreen?.().catch(() => {});
+      else document.documentElement.requestFullscreen?.().then(syncFullscreenOrientation, () => {});
     });
+    document.addEventListener('fullscreenchange', syncFullscreenOrientation);
     window.addEventListener('beforeunload', () => { touchpad.destroy(); kbdCtrl.destroy(); try { rfb.disconnect(); } catch {} });
     $screen.addEventListener('pointerdown', () => rfb.focus?.());
   } catch (err) {

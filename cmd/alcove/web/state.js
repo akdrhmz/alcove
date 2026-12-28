@@ -1,4 +1,4 @@
-import { icon } from "/icons.js?v=pkg227";
+import { icon } from "/icons.js?v=pkg228";
 
 const loadedIconURLs = new Set();
 

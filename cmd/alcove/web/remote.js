@@ -1,9 +1,9 @@
-import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg227";
-import { openCtxMenu, openWin } from "./desktop.js?v=pkg227";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg227";
-import { openInstallModal } from "./store.js?v=pkg227";
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg227";
-import { icon } from "/icons.js?v=pkg227";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg228";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg228";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg228";
+import { openInstallModal } from "./store.js?v=pkg228";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg228";
+import { icon } from "/icons.js?v=pkg228";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
@@ -451,6 +451,7 @@ function syncNoVNCAuthOverlay() {
 function disconnectRFB() {
   novncConnectGen++;
   document.documentElement.classList.remove('vnc-pseudo-active');
+  syncVncFullscreenOrientation();
   if (novncTouchpad) { novncTouchpad.destroy(); novncTouchpad = null; }
   if (novncKbdCtrl) { novncKbdCtrl.destroy(); novncKbdCtrl = null; }
   if (runtime.novncRFB) {
@@ -1035,11 +1036,40 @@ let vncGlobalKeysBound = false;
 function setVncPseudoFull(el, on) {
   el?.classList.toggle('vnc-pseudo-full', !!on);
   document.documentElement.classList.toggle('vnc-pseudo-active', !!on);
+  syncVncFullscreenOrientation();
+}
+
+// Telefon dikey tutulurken 16:9 uzak masaüstü tam ekranda ince bir şerit kalıyor.
+// Tam ekrana geçince (dokunmatik cihazda) ekran yönünü yataya kilitle; çıkışta serbest bırak.
+function vncStageIsFull() {
+  const el = document.getElementById('vnc-stage-el');
+  return !!el && (document.fullscreenElement === el || el.classList.contains('vnc-pseudo-full'));
+}
+
+function syncVncFullscreenOrientation() {
+  const o = typeof screen !== 'undefined' ? screen.orientation : null;
+  if (!o || typeof o.lock !== 'function') return;
+  if (!vncStageIsFull()) {
+    try { o.unlock?.(); } catch {}
+    return;
+  }
+  if (!isCoarsePointer()) return;
+  Promise.resolve()
+    .then(() => o.lock('landscape'))
+    .catch(() => {});
+}
+
+let vncFsOrientationBound = false;
+function bindVncFullscreenEvents() {
+  if (vncFsOrientationBound) return;
+  vncFsOrientationBound = true;
+  document.addEventListener('fullscreenchange', syncVncFullscreenOrientation);
 }
 
 function toggleVncStageFullscreen() {
   const el = document.getElementById('vnc-stage-el');
   if (!el) return;
+  bindVncFullscreenEvents();
   if (el.classList.contains('vnc-pseudo-full')) {
     setVncPseudoFull(el, false);
     return;
@@ -1050,7 +1080,9 @@ function toggleVncStageFullscreen() {
     return;
   }
   if (el.requestFullscreen) {
-    el.requestFullscreen().catch(() => setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full')));
+    el.requestFullscreen()
+      .then(() => syncVncFullscreenOrientation())
+      .catch(() => setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full')));
   } else {
     setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full'));
   }
