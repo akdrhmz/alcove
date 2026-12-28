@@ -253,3 +253,36 @@ func (s *Server) catalogUpgradeFor(ctx context.Context, name string) (template, 
 	}
 	return "", "", false
 }
+
+var catalogSources = []string{"casaos", "runtipi", "umbrel"}
+
+// refreshCatalogLists reloads community catalog lists and drops cached details
+// so the next annotateCatalogUpdates reads fresh store versions.
+func (s *Server) refreshCatalogLists(ctx context.Context) []string {
+	if s.community == nil {
+		return nil
+	}
+	var errs []string
+	for _, src := range catalogSources {
+		if _, _, err := s.community.List(ctx, src, true); err != nil && ctx.Err() == nil {
+			errs = append(errs, "Mağaza "+src+": "+err.Error())
+		}
+	}
+	s.community.ResetDetails()
+	return errs
+}
+
+// refreshCatalogForScan refreshes store data for update scans and annotates
+// installed stacks with the current catalog versions.
+func (s *Server) refreshCatalogForScan(ctx context.Context) []string {
+	errs := s.refreshCatalogLists(ctx)
+	if s.community == nil || ctx.Err() != nil {
+		return errs
+	}
+	stacks, err := s.compose.ListStacks(ctx)
+	if err != nil {
+		return append(errs, "Mağaza uygulamaları: "+err.Error())
+	}
+	s.annotateCatalogUpdates(ctx, stacks)
+	return errs
+}

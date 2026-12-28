@@ -222,6 +222,7 @@ func (s *Server) runAutoUpdateScan(ctx context.Context) {
 	} else if img.Errors > 0 {
 		errs = append(errs, fmt.Sprintf("İmajlar: %d imaj okunamadı", img.Errors))
 	}
+	errs = append(errs, s.refreshCatalogForScan(scanCtx)...)
 
 	if ctx.Err() != nil {
 		return

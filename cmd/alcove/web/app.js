@@ -1,14 +1,14 @@
-import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg232";
-import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg232";
-import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg232";
-import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu, vncStageIsFull } from "./remote.js?v=pkg232";
-import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg232";
-import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg232";
-import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg232";
-import { bindSecurityEvents } from "./security.js?v=pkg232";
-import { bindUpdateCenterEvents, updateCenterCount, updateCenterIssue } from "./updates.js?v=pkg232";
-import { icon } from "/icons.js?v=pkg232";
-import { initExtraI18n } from "./localize.js?v=pkg232";
+import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg233";
+import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg233";
+import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg233";
+import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu, vncStageIsFull } from "./remote.js?v=pkg233";
+import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg233";
+import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg233";
+import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg233";
+import { bindSecurityEvents } from "./security.js?v=pkg233";
+import { bindUpdateCenterEvents, updateCenterCount, updateCenterIssue } from "./updates.js?v=pkg233";
+import { icon } from "/icons.js?v=pkg233";
+import { initExtraI18n } from "./localize.js?v=pkg233";
 
 // NPM sends unauthenticated browser requests here with ?rd=<original URL>.
 // Only return to the current host or the configured parent cookie domain

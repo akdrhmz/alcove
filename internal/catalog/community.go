@@ -255,6 +255,14 @@ func (c *CommunityClient) CachedDetail(ctx context.Context, source, id string) (
 	return d, nil
 }
 
+// ResetDetails drops cached catalog details so the next CachedDetail read
+// fetches fresh versions. Used by update scans to check store apps.
+func (c *CommunityClient) ResetDetails() {
+	c.mu.Lock()
+	c.details = map[[2]string]detailCache{}
+	c.mu.Unlock()
+}
+
 // PreviewVersion only attributes unchanged previews. Eviction means unknown.
 func (c *CommunityClient) PreviewVersion(source, id, compose string) string {
 	c.mu.Lock()

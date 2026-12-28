@@ -257,3 +257,16 @@ func TestRuntipiDependsRepairAndYAMLDefaults(t *testing.T) {
 		t.Fatalf("list-looking defaults must be quoted:\n%s", out)
 	}
 }
+
+func TestResetDetailsClearsCache(t *testing.T) {
+	c := NewCommunityClient()
+	key := [2]string{"casaos", "app"}
+	c.details[key] = detailCache{detail: CommunityDetail{Version: "1.0"}}
+	c.ResetDetails()
+	c.mu.Lock()
+	n := len(c.details)
+	c.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("ResetDetails left %d cached details", n)
+	}
+}

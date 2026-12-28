@@ -2,11 +2,17 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.64 — 28 Aralık 2026
+
+- **Mobil VNC klavye düğmesi düzeltildi:** Klavye paneli açıkken düğmeye tekrar dokununca panel kapanır; Android klavye açılıp kapanma döngüsü bitti.
+- **Güncelleme taraması mağazayı da kapsıyor:** Otomatik tarama ve "Şimdi tara" Alcove sürümü, sistem paketleri ve imajların yanında mağaza uygulama güncellemelerini de tazeler.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.63 — 28 Aralık 2026
 
-- **Kompakt mobil Terminal:** Bağlantı hedefi, durum ve Ctrl+C üstte; yazı boyutu, yeniden bağlanma, SSH ve Ayrı Pencere ⋮ menüsünde.
-- **Mobil Uzak Masaüstü (VNC):** Tam ekranda üst araç çubuğu gizlenir; sık kullanılan araçlar sağ kenarda, diğer seçenekler ⋮ menüsünde. Açık temada yazılar okunur; telefonun yönü değişirken tam ekran korunur.
-- **VNC’de Ayrı Pencere:** ⋮ menüsünden seçili masaüstünü ayrı pencerede açabilirsin. Tarayıcı yeni pencereyi engellerse aynı sekmede açılır.
+- **Kompakt mobil Terminal:** Hedef, durum ve Ctrl+C üstte; diğer araçlar ⋮ menüsünde.
+- **Mobil VNC:** ⋮ menüsüne Ayrı Pencere eklendi. Ekran yönü değişirken tam ekran korunuyor.
 
 <!-- alcove-panel-update: patch-compatible -->
 

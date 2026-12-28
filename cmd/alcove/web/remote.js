@@ -1,9 +1,9 @@
-import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg232";
-import { openCtxMenu, openWin } from "./desktop.js?v=pkg232";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg232";
-import { openInstallModal } from "./store.js?v=pkg232";
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg232";
-import { icon } from "/icons.js?v=pkg232";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg233";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg233";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg233";
+import { openInstallModal } from "./store.js?v=pkg233";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg233";
+import { icon } from "/icons.js?v=pkg233";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
@@ -1222,7 +1222,7 @@ function bindVncEvents() {
   document.getElementById('btn-novnc-popout')?.addEventListener('click', openStandaloneVnc);
   const openVncKeyboardNow = () => {
     const tray = document.getElementById('novnc-keys');
-    if (novncShowKeys && document.activeElement === document.getElementById('novnc-type-input')) {
+    if (novncShowKeys) {
       novncShowKeys = false;
       if (tray) tray.hidden = true;
       novncKbdCtrl?.blur();

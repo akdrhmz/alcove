@@ -172,6 +172,9 @@ func (s *Server) handleContainerStats(w http.ResponseWriter, r *http.Request, se
 }
 
 func (s *Server) handleListStacks(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	if r.URL.Query().Get("refresh") == "1" {
+		s.refreshCatalogLists(r.Context())
+	}
 	stacks, err := s.compose.ListStacks(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
