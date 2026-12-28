@@ -1,14 +1,14 @@
-import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg228";
-import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg228";
-import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg228";
-import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu } from "./remote.js?v=pkg228";
-import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg228";
-import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg228";
-import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg228";
-import { bindSecurityEvents } from "./security.js?v=pkg228";
-import { bindUpdateCenterEvents, updateCenterCount, updateCenterIssue } from "./updates.js?v=pkg228";
-import { icon } from "/icons.js?v=pkg228";
-import { initExtraI18n } from "./localize.js?v=pkg228";
+import { $toastRoot, bindDesktopEvents, bindShellEvents, closeSpecificWin, dockItem, loadVisibleWidgetData, openBookmarkModal, openCommandPalette, openDesktopCtxMenu, openTextCtxMenu, removeCtxMenu, renderClockPopover, renderControlCenter, renderDesktop, renderNotifCenter, renderOSWindow, renderTopbarAppMenu, startPolling, stopPolling } from "./desktop.js?v=pkg232";
+import { bindDockerEvents, bindStackEvents, openInspectModal, openLogsModal, openStackModal } from "./docker.js?v=pkg232";
+import { bindFilesEvents, filesBackOnce, filesHistorySteps, loadFilesMeta, pasteClipboardHere, resetFilesState, restoreFilesHistory, setFileClipboard, syncFilesDrawerPortal } from "./files.js?v=pkg232";
+import { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openTerminalCtxMenu, vncStageIsFull } from "./remote.js?v=pkg232";
+import { applyPrefs, bindAppearanceEvents, bindSettingsEvents, persistPrefs } from "./settings.js?v=pkg232";
+import { $app, $modalRoot, avatarHTML, clockStrings, dockMeta, esc, failedIconURLs, isSplitDesktop, isSplitMode, isWinVisible, loadedIconURLs, resetSessionData, resolveDockLayout, runtime, state, t } from "./state.js?v=pkg232";
+import { bindStoreEvents, descObserver, storeBackOnce, versionObserver } from "./store.js?v=pkg232";
+import { bindSecurityEvents } from "./security.js?v=pkg232";
+import { bindUpdateCenterEvents, updateCenterCount, updateCenterIssue } from "./updates.js?v=pkg232";
+import { icon } from "/icons.js?v=pkg232";
+import { initExtraI18n } from "./localize.js?v=pkg232";
 
 // NPM sends unauthenticated browser requests here with ?rd=<original URL>.
 // Only return to the current host or the configured parent cookie domain
@@ -1129,26 +1129,33 @@ function closeModal(keepGuard = false) {
     state.cloudOAuthSessionId = null;
     api(`/api/cloud/oauth/${encodeURIComponent(sid)}`, { method: 'DELETE' }).catch(() => {});
   }
+  $modalRoot.querySelector('dialog[open]')?.close();
   $modalRoot.innerHTML = '';
   if (!keep) syncBackGuard();
 }
 
-function showModal(title, bodyHTML, footHTML = '', large = false) {
+function showModal(title, bodyHTML, footHTML = '', large = false, topLayer = false) {
   closeModal(true);
+  const tag = topLayer ? 'dialog' : 'div';
   $modalRoot.innerHTML = `
-    <div class="modal-backdrop" id="modal-bg">
-      <div class="modal ${large ? 'modal-lg' : ''}" role="dialog" aria-modal="true">
+    <${tag} class="modal-backdrop" id="modal-bg" ${topLayer ? 'aria-labelledby="modal-title"' : ''}>
+      <div class="modal ${large ? 'modal-lg' : ''}" ${topLayer ? '' : 'role="dialog" aria-modal="true" aria-labelledby="modal-title"'}>
         <div class="modal-head">
-          <h3 class="modal-title">${title}</h3>
+          <h3 class="modal-title" id="modal-title">${title}</h3>
           <button class="btn btn-ghost btn-icon" id="modal-x" aria-label="Kapat">${icon('close', 18)}</button>
         </div>
         <div class="modal-body">${bodyHTML}</div>
         ${footHTML ? `<div class="modal-foot">${footHTML}</div>` : ''}
       </div>
-    </div>
+    </${tag}>
   `;
+  const bg = document.getElementById('modal-bg');
   document.getElementById('modal-x').addEventListener('click', () => closeModal());
-  document.getElementById('modal-bg').addEventListener('click', (e) => { if (e.target.id === 'modal-bg') closeModal(); });
+  bg.addEventListener('click', (e) => { if (e.target === bg) closeModal(); });
+  if (topLayer) {
+    bg.addEventListener('cancel', (e) => { e.preventDefault(); closeModal(); });
+    bg.showModal();
+  }
   syncBackGuard();
 }
 
@@ -1447,6 +1454,15 @@ document.addEventListener('pointerdown', dismissDockTools);
 
 document.addEventListener('focusin', dismissDockTools);
 
+let vncResponsiveRenderPending = false;
+function finishVncResponsiveRender() {
+  if (!vncResponsiveRenderPending || vncStageIsFull()) return;
+  vncResponsiveRenderPending = false;
+  if (state.authenticated && !state.locked && isWinVisible('vnc')) render();
+}
+document.addEventListener('fullscreenchange', finishVncResponsiveRender);
+document.addEventListener('alcove:vnc-pseudo-fullscreen-exit', finishVncResponsiveRender);
+
 window.matchMedia('(max-width: 760px)').addEventListener('change', ({ matches }) => {
   const more = document.getElementById('dock-more');
   if (more) {
@@ -1461,7 +1477,9 @@ window.matchMedia('(max-width: 760px)').addEventListener('change', ({ matches })
     el.classList.add(`dock-pos-${dockPos}`);
   }
   if (state.authenticated && !state.locked) {
-    render();
+    // Replacing the fullscreen element during rotation makes the browser exit fullscreen.
+    vncResponsiveRenderPending = vncStageIsFull();
+    if (!vncResponsiveRenderPending) render();
   }
   if (isWinVisible('terminal')) setTimeout(fitXterm, 180);
 });

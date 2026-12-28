@@ -1,5 +1,5 @@
 import RFB from '/vendor/novnc/rfb.js';
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from './vnc-touch.js?v=pkg228';
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from './vnc-touch.js?v=pkg232';
 
 const params = new URLSearchParams(location.search);
 const id = params.get('id') || '';

@@ -2,6 +2,33 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.63 — 28 Aralık 2026
+
+- **Kompakt mobil Terminal:** Bağlantı hedefi, durum ve Ctrl+C üstte; yazı boyutu, yeniden bağlanma, SSH ve Ayrı Pencere ⋮ menüsünde.
+- **Mobil Uzak Masaüstü (VNC):** Tam ekranda üst araç çubuğu gizlenir; sık kullanılan araçlar sağ kenarda, diğer seçenekler ⋮ menüsünde. Açık temada yazılar okunur; telefonun yönü değişirken tam ekran korunur.
+- **VNC’de Ayrı Pencere:** ⋮ menüsünden seçili masaüstünü ayrı pencerede açabilirsin. Tarayıcı yeni pencereyi engellerse aynı sekmede açılır.
+
+<!-- alcove-panel-update: patch-compatible -->
+
+## v0.1.62 — 28 Aralık 2026
+
+- **Telefonda daha geniş uzak masaüstü:** Üstte Bağlantılar, bağlantı durumu ve tam ekran düğmesi kaldı. Sık kullanılan klavye ve fare araçları sağ kenarda dikey; diğer seçenekler ⋮ menüsünde.
+
+<!-- alcove-panel-update: patch-compatible -->
+
+## v0.1.61 — 28 Aralık 2026
+
+- **Uzak masaüstü menüsü sadeleşti:** Telefon tam ekranında üç nokta ayrı bir düğme, menü onunla hizalı. Bağlantı adı ve adresi menüyü doldurmuyor; pano ve bağlantı düzenleme tam ekrandan çıkmadan açılıyor.
+
+<!-- alcove-panel-update: patch-compatible -->
+
+## v0.1.60 — 28 Aralık 2026
+
+- **Telefon tam ekranında daha geniş uzak masaüstü:** Üst araç çubuğu tam ekranda gizleniyor; bağlantıya dönüş, sığdırma, tam ekran, fare modu, pano, klavye ve yenileme gibi tüm seçenekler sağ alttaki ⋮ menüsünde toplanıyor.
+- **Tam ekranda yazılar okunur:** Açık temada da tam ekran araç yazıları koyu zemin üzerinde net görünüyor.
+
+<!-- alcove-panel-update: patch-compatible -->
+
 ## v0.1.59 — 28 Aralık 2026
 
 - **Uzak Masaüstü telefonda tam ekran:** Telefonda "Tam Ekran" düğmesi artık ekranı yataya kilitleyip araç çubuğunu tek satıra indiriyor; 16:9 masaüstü dikey ekranda ince bir şerit gibi kalmıyor, alanı dolduruyor.
@@ -87,7 +114,7 @@ Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme ha
 ### Kurulum
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/akdrhmz/alcove/v0.1.51/install.sh | bash
 ```
 
 İlk yönetici hesabı, kurulum çıktısındaki tek kullanımlık setup anahtarıyla oluşturulur. Ayrıntı: [docs/INSTALL.md](docs/INSTALL.md) · [docs/FAQ.md](docs/FAQ.md)

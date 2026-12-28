@@ -3074,6 +3074,14 @@ table.tbl tbody tr:hover { background: var(--hover); }
   backdrop-filter: blur(8px); display: grid; place-items: center;
   padding: var(--s-4); z-index: 1400;
 }
+dialog.modal-backdrop {
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; border: 0; color: var(--fg);
+}
+dialog.modal-backdrop:not([open]) { display: none; }
+dialog.modal-backdrop::backdrop { background: transparent; }
+dialog.modal-backdrop .modal { max-height: 100%; }
+dialog.modal-backdrop .modal-foot { flex-wrap: wrap; }
 .modal {
   width: 100%; max-width: 680px; max-height: 88vh;
   display: flex; flex-direction: column;
@@ -3422,7 +3430,11 @@ table.tbl tbody tr:hover { background: var(--hover); }
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
 }
+.term-bar #term-target { width: auto; max-width: min(100%, 20rem); min-height: 32px; padding: 4px 10px; }
+.term-bar .term-menu-toggle { display: none; }
+.term-context { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .term-font-ctrl {
   display: inline-flex;
   align-items: center;
@@ -3785,10 +3797,6 @@ table.tbl tbody tr:hover { background: var(--hover); }
   .btn-icon { min-width: 44px; min-height: 44px; }
   .input, .select { min-height: 44px; font-size: 16px; }
   .textarea { font-size: 16px; }
-  .term-bar-group { gap: var(--s-1); }
-  .term-font-ctrl { min-height: 44px; }
-  .term-font-ctrl .btn-sm { min-width: 44px; min-height: 44px; padding: 0 10px; }
-  .term-bar select.select { min-height: 44px !important; font-size: 16px !important; }
 
   /* Docker Studio dar ekran: tablo yerine durum + eylem satırları. */
   table.tbl.tbl-cards { display: block; }
@@ -3824,10 +3832,34 @@ table.tbl tbody tr:hover { background: var(--hover); }
   .widget-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .hero-search-wrap { flex-direction: row; justify-content: center; }
   .hc-cmd-search { max-width: 420px; }
-  .term-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .term-bar-group { flex-wrap: nowrap; }
   .win-body { padding: var(--s-3); }
   .settings-mobile-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .term-shell { position: relative; }
+  .term-primary {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto 44px;
+    width: 100%; gap: var(--s-1);
+  }
+  .term-bar #term-target { min-width: 0; width: 100%; min-height: 44px; font-size: 16px; text-overflow: ellipsis; }
+  .term-primary .btn { min-height: 44px; white-space: nowrap; }
+  .term-primary #btn-term-sigint { padding-inline: var(--s-2); }
+  .term-primary .term-menu-toggle { display: inline-grid; place-items: center; min-width: 44px; padding: 0; }
+  .term-actions { display: none; }
+  .term-bar:has(.term-menu-toggle[aria-expanded="true"]) .term-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    position: absolute; z-index: 3; top: calc(44px + var(--s-2)); right: 0;
+    width: min(19rem, 100%); max-height: calc(100% - 44px - var(--s-2));
+    overflow: auto; overscroll-behavior: contain; align-items: stretch;
+    gap: var(--s-2); padding: var(--s-2); border: 1px solid var(--border-strong);
+    border-radius: var(--r-md); background: var(--sheet-bg); box-shadow: var(--shadow);
+  }
+  .term-actions .btn { min-height: 44px; min-width: 0; white-space: normal; }
+  .term-actions .btn .ic { flex: none; }
+  .term-actions :is(.term-context, .term-font-ctrl) { grid-column: 1 / -1; }
+  .term-actions .term-context { justify-self: start; }
+  .term-actions .term-font-ctrl { justify-content: center; }
+  .term-actions .term-font-ctrl .btn { min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -4932,7 +4964,6 @@ body.touch-reordering { overscroll-behavior: none; }
 .sidebar-title-icon { display: none; }
 
 /* Uzak Masaüstü / VNC: mobil araç çubuğu, ekstra tuşlar, tam ekran */
-.novnc-mobile-only { display: none; }
 .vnc-desktop-only { display: inline-flex; }
 .novnc-title-wrap { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .novnc-title-wrap strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
@@ -4977,7 +5008,9 @@ body.touch-reordering { overscroll-behavior: none; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
 }
 .novnc-fab-bar.is-mouse { display: inline-flex; }
+.novnc-fab-shortcuts { display: flex; align-items: center; gap: var(--s-1); }
 .novnc-fab-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1);
   appearance: none; border: 1px solid rgba(255, 255, 255, .14);
   background: rgba(255, 255, 255, .08); color: #f8fafc;
   border-radius: 999px; min-height: 36px; padding: 0 12px;
@@ -5121,16 +5154,8 @@ html.vnc-pseudo-active .os-window { backdrop-filter: none; -webkit-backdrop-filt
   .files-bar .breadcrumbs { flex: 1; min-width: 0; }
 }
 @media (max-width: 760px) {
-  .novnc-mobile-only { display: inline-flex; }
   .vnc-desktop-only { display: none !important; }
-  .novnc-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
-  .novnc-toolbar-group.novnc-tb-title { flex-wrap: wrap; gap: 6px; }
-  .novnc-title-wrap { flex: 1; min-width: 120px; }
   .novnc-title-wrap strong { max-width: 100%; }
-  .novnc-url { max-width: 100%; display: none; }
-  .novnc-toolbar-group.novnc-tb-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .novnc-toolbar-group.novnc-tb-actions .btn { width: 100%; min-height: 44px; padding: 0 6px; justify-content: center; font-size: 12px; gap: 4px; }
-  .novnc-toolbar-group.novnc-tb-actions .btn .ic { width: 14px; height: 14px; }
   .novnc-keys-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .novnc-keys-row .btn { min-height: 44px; padding: 0 4px; }
   .novnc-type-input { min-height: 44px; font-size: 16px; }
@@ -5144,55 +5169,177 @@ html.vnc-pseudo-active .os-window { backdrop-filter: none; -webkit-backdrop-filt
   .vnc-stage.vnc-pseudo-full, .novnc-stage.vnc-pseudo-full { padding: 6px; }
 }
 
-/* Telefon tam ekranı: araç çubuğu tek satır (yatay kaydırmalı), uzak ekran alanı öncelikli. */
+/* Kompakt VNC: tek satır başlık, sağ kenarda hızlı araçlar ve ⋮. */
+.novnc-menu-shield, .novnc-fab-menu-btn, .novnc-compact-full, .novnc-exit-full { display: none; }
+.novnc-enter-full { display: inline-flex; align-items: center; gap: var(--s-1); }
+.novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-enter-full { display: none; }
+.novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-exit-full { display: inline-flex; align-items: center; gap: var(--s-1); }
+@media (max-width: 760px), (pointer: coarse) {
+  .novnc-stage {
+    --vnc-right: var(--s-2);
+    --vnc-left: var(--s-2);
+    --vnc-top: var(--s-2);
+    --vnc-bottom: var(--s-2);
+    --vnc-hit: 44px;
+    --vnc-panel-bottom: calc(var(--vnc-bottom) + var(--vnc-hit) + var(--s-2));
+    --vnc-surface: #111827;
+    --vnc-control-bg: #202b3d;
+    --vnc-control-fg: #f8fafc;
+    --vnc-control-border: #62718a;
+  }
+  .novnc-stage:not(:fullscreen, .vnc-pseudo-full) { position: relative; }
+  .novnc-stage .novnc-toolbar { flex-wrap: nowrap; }
+  .novnc-stage .novnc-tb-title { flex-wrap: nowrap; }
+  .novnc-stage .novnc-tb-title .badge {
+    white-space: normal; min-width: 0; line-height: 1.2; overflow-wrap: anywhere;
+  }
+  .novnc-stage .novnc-tb-title .dot { flex-shrink: 0; }
+  .novnc-stage .novnc-toolbar :is(.novnc-title-wrap, #btn-novnc-mouse) { display: none; }
+  .novnc-stage:not(:fullscreen, .vnc-pseudo-full) .novnc-compact-full {
+    display: inline-grid; place-items: center; flex: 0 0 var(--vnc-hit);
+    width: var(--vnc-hit); height: var(--vnc-hit); padding: 0;
+  }
+  .novnc-stage .novnc-tb-title > .btn { min-height: var(--vnc-hit); flex-shrink: 0; }
+  .novnc-stage:not(:fullscreen, .vnc-pseudo-full) #btn-novnc-full { display: none; }
+  .novnc-stage:not(:fullscreen, .vnc-pseudo-full) .novnc-tb-actions { display: none; }
+
+  /* The rail scrolls within the canvas bounds; the overflow trigger never scrolls out. */
+  .novnc-stage .novnc-fab-bar {
+    display: flex; flex-direction: column; align-items: flex-end;
+    right: var(--vnc-right); bottom: var(--vnc-bottom);
+    max-height: calc(100% - var(--vnc-top) - var(--vnc-bottom));
+    padding: 0; gap: var(--s-2); border: 0; background: none;
+    box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .novnc-stage .novnc-fab-shortcuts {
+    flex-direction: column; align-items: stretch; min-height: 0;
+    overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+    padding: 3px; border: 1px solid var(--vnc-control-border); border-radius: var(--r-md);
+    background: var(--vnc-surface);
+  }
+  .novnc-stage .novnc-fab-btn {
+    flex: none; min-height: var(--vnc-hit); min-width: 62px; border-radius: var(--r-sm);
+    font-size: var(--t-xs); padding: 0 var(--s-1);
+  }
+  .novnc-stage .novnc-fab-shortcuts .ic { display: none; }
+  .novnc-stage .novnc-fab-btn.is-active {
+    background: #303b64; color: var(--vnc-control-fg); border-color: #a5b4fc;
+  }
+  .novnc-stage .novnc-fab-menu-btn {
+    display: inline-grid; place-items: center; min-width: var(--vnc-hit);
+    width: var(--vnc-hit); height: var(--vnc-hit); padding: 0;
+    border-radius: var(--r-md); background: var(--vnc-surface);
+    border-color: var(--vnc-control-border); color: var(--vnc-control-fg);
+  }
+  .novnc-fab-menu-btn > span { display: flex; }
+  .novnc-fab-menu-btn[aria-expanded="false"] .novnc-menu-close,
+  .novnc-fab-menu-btn[aria-expanded="true"] .novnc-menu-more { display: none; }
+  .novnc-stage .novnc-fab-menu-btn[aria-expanded="true"] { background: var(--vnc-control-bg); }
+  .novnc-stage.vnc-menu-open .novnc-fab-shortcuts { visibility: hidden; }
+  .novnc-stage.vnc-menu-open .novnc-menu-shield {
+    display: block; position: absolute; inset: 0; z-index: 5; touch-action: none;
+  }
+
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) {
+    --vnc-right: max(var(--s-3), calc(env(safe-area-inset-right) + var(--s-2)));
+    --vnc-left: max(var(--s-3), calc(env(safe-area-inset-left) + var(--s-2)));
+    --vnc-top: max(var(--s-3), env(safe-area-inset-top));
+    --vnc-bottom: max(var(--s-3), calc(env(safe-area-inset-bottom) + var(--s-2)));
+    padding: 0;
+  }
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-wrap {
+    border: 0; border-radius: 0; box-shadow: none;
+  }
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-toolbar { display: none; }
+  .novnc-stage.vnc-menu-open:is(:fullscreen, .vnc-pseudo-full) .novnc-toolbar,
+  .novnc-stage.vnc-menu-open:not(:fullscreen, .vnc-pseudo-full) .novnc-tb-actions {
+    position: absolute; right: var(--vnc-right); bottom: var(--vnc-panel-bottom);
+    z-index: 9; width: min(18rem, calc(100% - var(--vnc-right) - var(--vnc-left)));
+    max-height: calc(100% - var(--vnc-top) - var(--vnc-panel-bottom));
+    overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
+    padding: var(--s-2); border-radius: var(--r-lg);
+    background: var(--vnc-surface); border: 1px solid var(--vnc-control-border);
+    color: var(--vnc-control-fg); color-scheme: dark;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+  }
+  .novnc-stage.vnc-menu-open:not(:fullscreen, .vnc-pseudo-full) .novnc-tb-actions {
+    right: calc(var(--vnc-right) + 1px); bottom: calc(var(--vnc-panel-bottom) + 1px);
+    max-height: calc(100% - var(--vnc-hit) - var(--vnc-top) - var(--vnc-panel-bottom));
+  }
+  .novnc-stage.vnc-menu-open:is(:fullscreen, .vnc-pseudo-full) .novnc-toolbar {
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+  }
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-tb-title { justify-content: space-between; flex-shrink: 0; }
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-tb-title .badge { color: var(--vnc-control-fg); }
+  .novnc-stage.vnc-menu-open .novnc-tb-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-1);
+    flex-shrink: 0; min-width: 0;
+  }
+  .novnc-stage.vnc-menu-open .novnc-tb-actions .btn,
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-tb-title .btn {
+    min-width: 0; min-height: var(--vnc-hit); padding: var(--s-1) var(--s-2);
+    justify-content: flex-start; gap: var(--s-1); font-size: var(--t-sm);
+    white-space: normal; overflow-wrap: anywhere; text-align: start;
+    color: var(--vnc-control-fg); background: var(--vnc-control-bg); border-color: transparent;
+  }
+  .novnc-stage .novnc-toolbar .btn .ic { flex: none; }
+  .novnc-stage :is(#btn-novnc-full, #btn-vnc-edit-active) { grid-column: 1 / -1; }
+  .novnc-stage.vnc-menu-open .novnc-tb-actions .btn[aria-pressed="true"] { border-color: #a5b4fc; }
+  .novnc-stage :is(.novnc-tb-actions .btn, .novnc-fab-btn):focus-visible,
+  .novnc-stage:is(:fullscreen, .vnc-pseudo-full) .novnc-tb-title .btn:focus-visible {
+    outline: 2px solid var(--vnc-control-fg); outline-offset: -4px;
+  }
+}
 @media (pointer: coarse) {
-  .novnc-stage:fullscreen .novnc-toolbar,
-  .novnc-stage.vnc-pseudo-full .novnc-toolbar,
+  /* Tam ekran sahne her temada koyu kalır; üzerindeki yazı ve düğmeler açık renge döner. */
+  .novnc-stage:fullscreen, .novnc-stage.vnc-pseudo-full,
+  .vnc-stage:fullscreen, .vnc-stage.vnc-pseudo-full {
+    --fg: #f8fafc;
+    --fg-2: rgba(226, 232, 240, 0.82);
+    --fg-3: rgba(148, 163, 184, 0.86);
+    --border: rgba(255, 255, 255, 0.18);
+    --border-strong: rgba(255, 255, 255, 0.3);
+    --hover: rgba(255, 255, 255, 0.1);
+    --glass-card: rgba(20, 28, 44, 0.92);
+    --accent-fg: #ffffff;
+    color: #f8fafc;
+    color-scheme: dark;
+  }
   .vnc-stage:fullscreen .vnc-toolbar,
   .vnc-stage.vnc-pseudo-full .vnc-toolbar {
     flex-direction: row; align-items: center; flex-wrap: nowrap;
     gap: 6px; overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
   }
-  .novnc-stage:fullscreen .novnc-toolbar::-webkit-scrollbar,
-  .novnc-stage.vnc-pseudo-full .novnc-toolbar::-webkit-scrollbar,
   .vnc-stage:fullscreen .vnc-toolbar::-webkit-scrollbar,
   .vnc-stage.vnc-pseudo-full .vnc-toolbar::-webkit-scrollbar { display: none; }
-  .novnc-stage:fullscreen .novnc-toolbar-group,
-  .novnc-stage.vnc-pseudo-full .novnc-toolbar-group,
   .vnc-stage:fullscreen .vnc-tb-title,
   .vnc-stage:fullscreen .vnc-tb-actions,
   .vnc-stage.vnc-pseudo-full .vnc-tb-title,
   .vnc-stage.vnc-pseudo-full .vnc-tb-actions { flex-wrap: nowrap; min-width: max-content; }
-  .novnc-stage:fullscreen .novnc-toolbar-group.novnc-tb-actions,
-  .novnc-stage.vnc-pseudo-full .novnc-toolbar-group.novnc-tb-actions,
   .vnc-stage:fullscreen .vnc-tb-actions,
   .vnc-stage.vnc-pseudo-full .vnc-tb-actions { display: flex; flex-wrap: nowrap; }
-  .novnc-stage:fullscreen .novnc-toolbar .btn,
-  .novnc-stage.vnc-pseudo-full .novnc-toolbar .btn,
   .vnc-stage:fullscreen .vnc-toolbar .btn,
   .vnc-stage.vnc-pseudo-full .vnc-toolbar .btn {
     flex: 0 0 auto; width: auto; min-height: 40px; padding: 0 10px;
     white-space: nowrap; font-size: 12px;
   }
-  .novnc-stage:fullscreen .novnc-title-wrap,
-  .novnc-stage.vnc-pseudo-full .novnc-title-wrap { display: none; }
-  .novnc-stage:fullscreen .novnc-desktop-only,
-  .novnc-stage.vnc-pseudo-full .novnc-desktop-only { display: none; }
+  .vnc-stage:fullscreen .novnc-title-wrap,
+  .vnc-stage.vnc-pseudo-full .novnc-title-wrap { display: none; }
 }
 
 /* Yatay tutulan telefon (kısa viewport): pencere içindeki VNC taşmasın. */
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
   .vnc-stage, .novnc-stage { min-height: 0; }
   .vnc-frame-wrap, .vnc-frame, .novnc-wrap { min-height: 132px; }
-  .novnc-toolbar, .vnc-toolbar {
+  .vnc-toolbar {
     flex-direction: row; align-items: center; flex-wrap: nowrap;
     gap: 6px; overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
   }
-  .novnc-toolbar-group, .vnc-tb-title, .vnc-tb-actions { flex-wrap: nowrap; min-width: max-content; }
-  .novnc-toolbar-group.novnc-tb-actions, .vnc-tb-actions { display: flex; flex-wrap: nowrap; }
-  .novnc-toolbar .btn, .vnc-toolbar .btn {
+  .vnc-tb-title, .vnc-tb-actions { flex-wrap: nowrap; min-width: max-content; }
+  .vnc-tb-actions { display: flex; flex-wrap: nowrap; }
+  .vnc-toolbar .btn {
     flex: 0 0 auto; width: auto; min-height: 40px; padding: 0 10px;
     white-space: nowrap; font-size: 12px;
   }

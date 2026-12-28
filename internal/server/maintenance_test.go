@@ -416,8 +416,8 @@ func TestBackupNonDataMountReason(t *testing.T) {
 		{"/proc/1", true},
 		{"/home/alice", true},
 		{"/home/alice/.hermes", false},
-		{"/opt/stacks/openlist/data", false},
-		{"/home/docker/data/volumes/vaultwarden_vw-data/_data", false},
+		{"/srv/example/app/data", false},
+		{"/var/lib/docker/volumes/example-data/_data", false},
 	}
 	for _, tc := range cases {
 		got := backupNonDataReason(tc.source, "/data", root) != ""

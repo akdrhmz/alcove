@@ -15,14 +15,14 @@ func TestMatchNPMHostsByNameIPHostAndPort(t *testing.T) {
 		{ID: "c5", Name: "freshrss", State: "running", ComposeService: "freshrss"},
 	}
 	details := map[string]docker.ContainerDetail{
-		"c2": {ID: "c2", Name: "arcane", Networks: []docker.NetworkEndpoint{{Name: "net", IPAddress: "172.30.0.40"}}},
+		"c2": {ID: "c2", Name: "arcane", Networks: []docker.NetworkEndpoint{{Name: "net", IPAddress: "10.20.30.40"}}},
 		"c3": {ID: "c3", Name: "adguard", NetworkMode: "host", ExposedPorts: []int{3000, 80, 53}},
 	}
 	hosts := []npmProxyHost{
 		{ID: 1, DomainNames: []string{"files.example.com"}, ForwardHost: "filebrowser", ForwardPort: 80, Enabled: true},
-		{ID: 2, DomainNames: []string{"arcane.example.com"}, ForwardHost: "172.30.0.40", ForwardPort: 3552, Enabled: true},
-		{ID: 3, DomainNames: []string{"adguard.example.com"}, ForwardHost: "172.30.0.1", ForwardPort: 3000, Enabled: true},
-		{ID: 4, DomainNames: []string{"paperless.example.com"}, ForwardHost: "172.30.0.1", ForwardPort: 8000, Enabled: true},
+		{ID: 2, DomainNames: []string{"arcane.example.com"}, ForwardHost: "10.20.30.40", ForwardPort: 3552, Enabled: true},
+		{ID: 3, DomainNames: []string{"adguard.example.com"}, ForwardHost: "10.20.30.1", ForwardPort: 3000, Enabled: true},
+		{ID: 4, DomainNames: []string{"paperless.example.com"}, ForwardHost: "10.20.30.1", ForwardPort: 8000, Enabled: true},
 		{ID: 5, DomainNames: []string{"feed.example.com"}, ForwardHost: "freshrss", ForwardPort: 80, Enabled: true},
 		{ID: 6, DomainNames: []string{"off.example.com"}, ForwardHost: "adguard", ForwardPort: 80, Enabled: false},
 		{ID: 7, DomainNames: []string{"unknown.example.com"}, ForwardHost: "nowhere", ForwardPort: 1234, Enabled: true},
@@ -43,10 +43,10 @@ func TestMatchNPMHostsByNameIPHostAndPort(t *testing.T) {
 func TestCollectNPMExternalsSkipsMappedAndSelf(t *testing.T) {
 	hosts := []npmProxyHost{
 		{ID: 1, DomainNames: []string{"files.example.com"}, ForwardHost: "filebrowser", ForwardPort: 80, Enabled: true},
-		{ID: 2, DomainNames: []string{"alcove.example.com"}, ForwardHost: "172.30.0.1", ForwardPort: 18080, Enabled: true},
-		{ID: 3, DomainNames: []string{"cockpit.example.com"}, ForwardHost: "172.30.0.1", ForwardPort: 9090, Enabled: true},
-		{ID: 4, DomainNames: []string{"s.example.com"}, ForwardHost: "172.30.0.1", ForwardPort: 8137, Enabled: true},
-		{ID: 5, DomainNames: []string{"off.example.com"}, ForwardHost: "172.30.0.1", ForwardPort: 9999, Enabled: false},
+		{ID: 2, DomainNames: []string{"alcove.example.com"}, ForwardHost: "10.20.30.1", ForwardPort: 18080, Enabled: true},
+		{ID: 3, DomainNames: []string{"cockpit.example.com"}, ForwardHost: "10.20.30.1", ForwardPort: 9090, Enabled: true},
+		{ID: 4, DomainNames: []string{"s.example.com"}, ForwardHost: "10.20.30.1", ForwardPort: 8137, Enabled: true},
+		{ID: 5, DomainNames: []string{"off.example.com"}, ForwardHost: "10.20.30.1", ForwardPort: 9999, Enabled: false},
 	}
 	mappings := []npmMapping{{ContainerID: "c1", ContainerName: "filebrowser", Domain: "files.example.com"}}
 	got := collectNPMExternals(hosts, mappings, 18080)

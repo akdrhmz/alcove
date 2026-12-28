@@ -1,9 +1,9 @@
-import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg228";
-import { openCtxMenu, openWin } from "./desktop.js?v=pkg228";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg228";
-import { openInstallModal } from "./store.js?v=pkg228";
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg228";
-import { icon } from "/icons.js?v=pkg228";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg232";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg232";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg232";
+import { openInstallModal } from "./store.js?v=pkg232";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg232";
+import { icon } from "/icons.js?v=pkg232";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
@@ -29,7 +29,7 @@ let termFontPending = null;
 function ensureTermFont() {
   if (termFontReady) return Promise.resolve();
   if (!termFontPending) {
-    const sample = 'kadir@homelab:~$ 0123456789 ğüşıöçĞÜŞİÖÇ';
+    const sample = 'demo@host:~$ 0123456789 ğüşıöçĞÜŞİÖÇ';
     termFontPending = Promise.allSettled([
       document.fonts.load('400 14px "IBM Plex Mono"', sample),
       document.fonts.load('700 14px "IBM Plex Mono"', sample),
@@ -83,6 +83,7 @@ function setVncMouseMode(on) {
   const fb = document.getElementById('btn-novnc-fab-mode');
   if (fb) {
     fb.classList.toggle('is-active', novncMouseMode);
+    fb.setAttribute('aria-pressed', String(novncMouseMode));
     fb.textContent = novncMouseMode ? 'Fare' : 'Dokun';
   }
 }
@@ -97,20 +98,15 @@ function renderTerminalWindow() {
   const activeSSH = state.termTarget.startsWith('ssh:')
     ? sshHosts.find((h) => `ssh:${h.id}` === state.termTarget)
     : null;
-  const statusMap = {
-    connected:    { cls: 'ok', dot: 'ok',   label: 'Canlı PTY' },
-    connecting:   { cls: '',   dot: 'warn', label: 'Bağlanıyor…' },
-    disconnected: { cls: '',   dot: 'off',  label: 'Bağlı Değil' },
-  };
-  const st = statusMap[termStatus] || statusMap.disconnected;
+  const st = termBadgeMeta();
 
   return `
     <div class="term-shell">
       <div class="term-bar">
-        <div class="term-bar-group">
-          <select class="select mono" id="term-target" style="width:auto;min-height:32px;padding:4px 10px">
+        <div class="term-bar-group term-primary">
+          <select class="select" id="term-target" aria-label="Terminal hedefi">
             <optgroup label="Yerel">
-              <option value="host" ${state.termTarget === 'host' ? 'selected' : ''}>Sunucu (Host Shell)</option>
+              <option value="host" ${state.termTarget === 'host' ? 'selected' : ''}>Sunucu</option>
             </optgroup>
             ${running.length ? `<optgroup label="Konteynerler">
               ${running.map((c) => `<option value="${esc(c.name)}" ${state.termTarget === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
@@ -119,19 +115,20 @@ function renderTerminalWindow() {
               ${sshHosts.map((h) => `<option value="ssh:${esc(h.id)}" ${state.termTarget === `ssh:${h.id}` ? 'selected' : ''}>${esc(h.name)} (${esc(h.username)}@${esc(h.host)}${h.port && h.port !== 22 ? `:${h.port}` : ''})</option>`).join('')}
             </optgroup>` : ''}
           </select>
-          <button class="btn btn-sm" id="btn-ssh-manage" title="Kayıtlı SSH sunucularını yönet">+ SSH</button>
-          <span class="badge ${st.cls}" id="term-status-badge"><span class="dot ${st.dot}"></span> ${st.label}</span>
-          ${activeSSH ? `<span class="badge mono">${esc(activeSSH.username)}@${esc(activeSSH.host)}:${esc(activeSSH.port || 22)}</span>` : (state.termTarget === 'host' && state.termCwd ? `<span class="badge mono">${esc(state.termCwd)}</span>` : '')}
-        </div>
-        <div class="term-bar-group">
-          <div class="term-font-ctrl" role="group" aria-label="Yazı boyutu">
-            <button class="btn btn-sm" id="btn-term-font-dec" title="Yazı boyutunu küçült">A-</button>
-            <span class="term-font-val mono" id="term-font-size">${runtime.termFontSize}px</span>
-            <button class="btn btn-sm" id="btn-term-font-inc" title="Yazı boyutunu büyüt">A+</button>
-          </div>
+          <span class="badge ${st.cls}" id="term-status-badge" role="status"><span class="dot ${st.dot}"></span> ${st.label}</span>
           <button class="btn btn-sm" id="btn-term-sigint" title="Çalışan komutu durdur (Ctrl+C)">Ctrl+C</button>
-          <button class="btn btn-sm" id="btn-term-reconn" title="Bağlantıyı yenile — aynı kabuk oturumuna kaldığı yerden dön">${icon('refresh', 13)} Yeniden Bağlan</button>
+          <button class="btn btn-sm term-menu-toggle" id="btn-term-menu" type="button" aria-label="Terminal araçları" title="Terminal araçları" aria-controls="term-actions" aria-expanded="false">${icon('ellipsis', 22)}</button>
+        </div>
+        <div class="term-bar-group term-actions" id="term-actions" role="group" aria-label="Terminal araçları">
+          ${activeSSH ? `<span class="badge mono term-context">${esc(activeSSH.username)}@${esc(activeSSH.host)}:${esc(activeSSH.port || 22)}</span>` : (state.termTarget === 'host' && state.termCwd ? `<span class="badge mono term-context">${esc(state.termCwd)}</span>` : '')}
+          <div class="term-font-ctrl" role="group" aria-label="Yazı boyutu">
+            <button class="btn btn-sm" id="btn-term-font-dec" aria-label="Yazı boyutunu küçült" title="Yazı boyutunu küçült">A−</button>
+            <span class="term-font-val mono" id="term-font-size">${runtime.termFontSize}px</span>
+            <button class="btn btn-sm" id="btn-term-font-inc" aria-label="Yazı boyutunu büyüt" title="Yazı boyutunu büyüt">A+</button>
+          </div>
           <button class="btn btn-sm" id="btn-term-popout" title="Ayrı tarayıcı penceresinde aç">${icon('external', 14)} Ayrı Pencere</button>
+          <button class="btn btn-sm" id="btn-term-reconn" title="Bağlantıyı yenile — aynı kabuk oturumuna kaldığı yerden dön">${icon('refresh', 13)} Yeniden Bağlan</button>
+          <button class="btn btn-sm" id="btn-ssh-manage">SSH sunucuları</button>
           <button class="btn btn-sm" id="btn-term-clear">Temizle</button>
         </div>
       </div>
@@ -172,24 +169,25 @@ function renderVncWindow() {
       const bm = novncBadgeMeta();
       return `
         <div class="novnc-stage" id="vnc-stage-el">
-          <div class="novnc-toolbar">
+          <div class="novnc-menu-shield" aria-hidden="true"></div>
+          <div class="novnc-toolbar" id="novnc-controls" role="group" aria-label="Uzak masaüstü araçları">
             <div class="novnc-toolbar-group novnc-tb-title">
               <button class="btn btn-sm" id="btn-vnc-back">← Bağlantılar</button>
               <div class="novnc-title-wrap">
                 <strong>${esc(state.vncActive.name)}</strong>
                 <span class="cell-sub mono novnc-url">${esc(state.vncActive.url)}</span>
               </div>
-              <span class="${bm.cls}" id="novnc-status-badge"><span class="dot ${bm.dot}"></span> ${esc(bm.label)}</span>
+              <span class="${bm.cls}" id="novnc-status-badge" role="status"><span class="dot ${bm.dot}"></span> ${esc(bm.label)}</span>
             </div>
-            <div class="novnc-toolbar-group novnc-tb-actions">
-              <button class="btn btn-sm ${novncScale ? 'btn-primary' : ''}" id="btn-novnc-scale" title="Ekranı pencereye sığdır">${icon('maximize', 13)} Sığdır</button>
-              <button class="btn btn-sm" id="btn-novnc-full" title="Tam ekran">${icon('maximize', 13)} Tam Ekran</button>
+            <button type="button" class="btn btn-sm novnc-compact-full" id="btn-novnc-compact-full" aria-label="Tam ekran" title="Tam ekran">${icon('maximize', 18)}</button>
+            <div class="novnc-toolbar-group novnc-tb-actions" id="novnc-actions">
+              <button class="btn btn-sm" id="btn-novnc-full"><span class="novnc-enter-full">${icon('maximize', 16)} Tam Ekran</span><span class="novnc-exit-full">${icon('minimize', 16)} Tam ekrandan çık</span></button>
+              <button class="btn btn-sm ${novncScale ? 'btn-primary' : ''}" id="btn-novnc-scale" aria-pressed="${novncScale}" title="Ekranı pencereye sığdır">${icon('maximize', 16)} Sığdır</button>
               <button class="btn btn-sm ${novncMouseMode ? 'btn-primary' : ''}" id="btn-novnc-mouse" title="Fare (Touchpad) modu: 1 parmak imleç, dokun sol tık, 2 parmak sağ tık/kaydır">${novncMouseMode ? 'Fare Modu' : 'Dokunmatik'}</button>
               <button class="btn btn-sm" id="btn-novnc-clip" title="Uzak pano">${icon('copy', 13)} Pano</button>
               <button class="btn btn-sm" id="btn-novnc-cad" title="Ctrl+Alt+Del gönder">Ctrl+Alt+Del</button>
-              <button class="btn btn-sm novnc-mobile-only ${novncShowKeys ? 'btn-primary' : ''}" id="btn-novnc-keys" title="Klavyeyi aç ve özel tuşları göster">${icon('terminal', 13)} Klavye</button>
-              ${(state.vncActive.id && (String(state.vncActive.id).startsWith('local-') || state.desktops.some((d) => d.id === state.vncActive.id))) ? `<button class="btn btn-sm vnc-desktop-only" id="btn-novnc-popout" title="Ayrı tarayıcı penceresinde aç">${icon('external', 13)} Ayrı Pencere</button>` : ''}
-              <button class="btn btn-sm" id="btn-novnc-reconn" title="Yeniden Bağlan">${icon('refresh', 13)} Yeniden</button>
+              ${state.vncActive.id && (editable || String(state.vncActive.id).startsWith('local-')) ? `<button class="btn btn-sm" id="btn-novnc-popout" title="Ayrı tarayıcı penceresinde aç">${icon('external', 13)} Ayrı Pencere</button>` : ''}
+              <button class="btn btn-sm" id="btn-novnc-reconn">${icon('refresh', 13)} Yeniden bağlan</button>
               ${editable ? `<button class="btn btn-sm" id="btn-vnc-edit-active">${icon('edit', 13)} Düzenle</button>` : ''}
             </div>
           </div>
@@ -212,10 +210,13 @@ function renderVncWindow() {
           </div>
           <div class="novnc-wrap" id="novnc-wrap-el">
             <div id="novnc-screen" tabindex="0" aria-label="Canlı VNC uzak masaüstü ekranı"></div>
-            <div class="novnc-fab-bar ${novncMouseMode ? 'is-mouse' : ''}" id="novnc-fab-bar" aria-label="VNC mobil hızlı kontroller">
-              <button type="button" class="novnc-fab-btn" id="btn-novnc-fab-kbd" title="Klavyeyi aç">⌨ Klavye</button>
-              <button type="button" class="novnc-fab-btn" id="btn-novnc-fab-rclick" title="İmleç konumuna sağ tık">Sağ Tık</button>
-              <button type="button" class="novnc-fab-btn ${novncMouseMode ? 'is-active' : ''}" id="btn-novnc-fab-mode" title="Fare / Dokunmatik modu değiştir">${novncMouseMode ? 'Fare' : 'Dokun'}</button>
+            <div class="novnc-fab-bar ${novncMouseMode ? 'is-mouse' : ''}" id="novnc-fab-bar" role="group" aria-label="Hızlı kontroller">
+              <div class="novnc-fab-shortcuts">
+                <button type="button" class="novnc-fab-btn" id="btn-novnc-fab-kbd" title="Klavyeyi aç">${icon('keyboard', 16)} Klavye</button>
+                <button type="button" class="novnc-fab-btn" id="btn-novnc-fab-rclick" title="İmleç konumuna sağ tık">Sağ tık</button>
+                <button type="button" class="novnc-fab-btn ${novncMouseMode ? 'is-active' : ''}" id="btn-novnc-fab-mode" aria-pressed="${novncMouseMode}" title="Fare / Dokunmatik modu değiştir">${novncMouseMode ? 'Fare' : 'Dokun'}</button>
+              </div>
+              <button type="button" class="novnc-fab-btn novnc-fab-menu-btn" id="btn-novnc-fab-menu" aria-label="Uzak masaüstü araçları" aria-controls="novnc-controls" aria-expanded="false"><span class="novnc-menu-more">${icon('ellipsis', 22)}</span><span class="novnc-menu-close">${icon('close', 20)}</span></button>
             </div>
             <div class="novnc-auth-overlay" id="novnc-auth-overlay" ${novncAuthRequired ? '' : 'hidden'}>
               <form class="novnc-auth-card" id="novnc-auth-form">
@@ -388,7 +389,8 @@ function openAddDesktopModal(existing = null) {
         <div class="cell-sub" id="vnc-url-hint" style="margin-top:4px">${pm.hint}</div>
       </div>
     `,
-    `<button class="btn" id="vnc-cancel">İptal</button><button class="btn btn-primary" id="vnc-save">${isEdit ? 'Güncelle' : 'Kaydet'}</button>`
+    `<button class="btn" id="vnc-cancel">İptal</button><button class="btn btn-primary" id="vnc-save">${isEdit ? 'Güncelle' : 'Kaydet'}</button>`,
+    false, vncStageIsFull()
   );
   const protoSel = document.getElementById('vnc-proto');
   protoSel?.addEventListener('change', () => {
@@ -448,12 +450,12 @@ function syncNoVNCAuthOverlay() {
   }
 }
 
-function disconnectRFB() {
+function disconnectRFB({ keepKeyboard = false } = {}) {
   novncConnectGen++;
   document.documentElement.classList.remove('vnc-pseudo-active');
   syncVncFullscreenOrientation();
   if (novncTouchpad) { novncTouchpad.destroy(); novncTouchpad = null; }
-  if (novncKbdCtrl) { novncKbdCtrl.destroy(); novncKbdCtrl = null; }
+  if (!keepKeyboard && novncKbdCtrl) { novncKbdCtrl.destroy(); novncKbdCtrl = null; }
   if (runtime.novncRFB) {
     const old = runtime.novncRFB;
     runtime.novncRFB = null;
@@ -495,7 +497,8 @@ async function mountAndConnectRFB(forceReconnect = false) {
     return;
   }
 
-  disconnectRFB();
+  // The input belongs to the rendered window and survives a transport reconnect.
+  disconnectRFB({ keepKeyboard: true });
   const target = state.vncActive;
   novncActiveKey = target.id;
   novncStatus = 'connecting';
@@ -579,15 +582,16 @@ function openNoVNCClipboardModal() {
     `${icon('copy', 17)} Uzak Pano`,
     `
       <div class="field">
-        <label>Uzak Masaüstüne Metin Gönder</label>
+        <label for="novnc-clip-send">Uzak Masaüstüne Metin Gönder</label>
         <textarea class="textarea mono" id="novnc-clip-send" rows="4" placeholder="Uzak bilgisayara yapıştırmak istediğin metin..."></textarea>
       </div>
       <div class="field">
-        <label>Uzak Masaüstünden Gelen Son Pano</label>
+        <label for="novnc-clip-recv">Uzak Masaüstünden Gelen Son Pano</label>
         <textarea class="textarea mono" id="novnc-clip-recv" rows="3" readonly placeholder="Henüz uzak panodan veri gelmedi">${esc(novncLastClipboard)}</textarea>
       </div>
     `,
-    `<button class="btn" id="novnc-clip-read">${icon('clipboard', 14)} Panodan Al</button><button class="btn" id="novnc-clip-copy">Geleni Kopyala</button><button class="btn" id="novnc-clip-close">Kapat</button><button class="btn btn-primary" id="novnc-clip-go">Gönder</button>`
+    `<button class="btn" id="novnc-clip-read">${icon('clipboard', 14)} Panodan Al</button><button class="btn" id="novnc-clip-copy">Geleni Kopyala</button><button class="btn" id="novnc-clip-close">Kapat</button><button class="btn btn-primary" id="novnc-clip-go">Gönder</button>`,
+    false, vncStageIsFull()
   );
   document.getElementById('novnc-clip-close')?.addEventListener('click', closeModal);
   document.getElementById('novnc-clip-read')?.addEventListener('click', async () => {
@@ -726,14 +730,14 @@ function disposeXterm() {
   xtermFit = null;
 }
 
-function applyTermFontSize() {
+function applyTermFontSize(restoreTerminalFocus) {
   const lbl = document.getElementById('term-font-size');
   if (lbl) lbl.textContent = `${runtime.termFontSize}px`;
   if (runtime.xterm) {
     runtime.xterm.options.fontSize = runtime.termFontSize;
     fitXterm();
     if (runtime.xterm.cols && runtime.xterm.rows) sendTerminalResize(runtime.xterm.cols, runtime.xterm.rows);
-    runtime.xterm.focus();
+    if (restoreTerminalFocus) runtime.xterm.focus();
   }
 }
 
@@ -830,16 +834,20 @@ function mountXterm() {
   fitXterm();
 }
 
+function termBadgeMeta() {
+  const map = {
+    connected:    { cls: 'ok', dot: 'ok',   label: 'Canlı PTY' },
+    connecting:   { cls: '',   dot: 'warn', label: 'Bağlanıyor…' },
+    disconnected: { cls: '',   dot: 'off',  label: 'Bağlı Değil' },
+  };
+  return map[termStatus] || map.disconnected;
+}
+
 function updateTermBadge() {
   const b = document.getElementById('term-status-badge');
   if (!b) return;
-  const map = {
-    connected:    { cls: 'badge ok', dot: 'ok',   label: 'Canlı PTY' },
-    connecting:   { cls: 'badge',    dot: 'warn', label: 'Bağlanıyor…' },
-    disconnected: { cls: 'badge',    dot: 'off',  label: 'Bağlı Değil' },
-  };
-  const st = map[termStatus] || map.disconnected;
-  b.className = st.cls;
+  const st = termBadgeMeta();
+  b.className = `badge ${st.cls}`;
   b.innerHTML = `<span class="dot ${st.dot}"></span> ${st.label}`;
 }
 
@@ -1034,9 +1042,11 @@ async function connectTerminalWS() {
 let vncGlobalKeysBound = false;
 
 function setVncPseudoFull(el, on) {
+  const exiting = !on && el?.classList.contains('vnc-pseudo-full');
   el?.classList.toggle('vnc-pseudo-full', !!on);
   document.documentElement.classList.toggle('vnc-pseudo-active', !!on);
   syncVncFullscreenOrientation();
+  if (exiting) document.dispatchEvent(new Event('alcove:vnc-pseudo-fullscreen-exit'));
 }
 
 // Telefon dikey tutulurken 16:9 uzak masaüstü tam ekranda ince bir şerit kalıyor.
@@ -1046,10 +1056,24 @@ function vncStageIsFull() {
   return !!el && (document.fullscreenElement === el || el.classList.contains('vnc-pseudo-full'));
 }
 
+function setVncMenuOpen(stage, open, restoreFocus = false) {
+  if (!stage) return;
+  const trigger = stage.querySelector('#btn-novnc-fab-menu');
+  const panel = stage.querySelector('#novnc-controls');
+  if (!trigger || !panel) return;
+  stage.classList.toggle('vnc-menu-open', open);
+  trigger.setAttribute('aria-expanded', String(open));
+  if (open) {
+    stage.querySelector(vncStageIsFull() ? '#btn-vnc-back' : '#btn-novnc-scale')?.focus({ preventScroll: true });
+  } else if (restoreFocus) trigger.focus({ preventScroll: true });
+}
+
 function syncVncFullscreenOrientation() {
   const o = typeof screen !== 'undefined' ? screen.orientation : null;
+  const full = vncStageIsFull();
+  if (!full) setVncMenuOpen(document.getElementById('vnc-stage-el'), false);
   if (!o || typeof o.lock !== 'function') return;
-  if (!vncStageIsFull()) {
+  if (!full) {
     try { o.unlock?.(); } catch {}
     return;
   }
@@ -1080,9 +1104,9 @@ function toggleVncStageFullscreen() {
     return;
   }
   if (el.requestFullscreen) {
-    el.requestFullscreen()
-      .then(() => syncVncFullscreenOrientation())
-      .catch(() => setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full')));
+    el.requestFullscreen().catch(() => {
+      if (el.isConnected) setVncPseudoFull(el, true);
+    });
   } else {
     setVncPseudoFull(el, !el.classList.contains('vnc-pseudo-full'));
   }
@@ -1174,6 +1198,7 @@ function bindVncEvents() {
   document.getElementById('btn-novnc-scale')?.addEventListener('click', (e) => {
     novncScale = !novncScale;
     e.currentTarget.classList.toggle('btn-primary', novncScale);
+    e.currentTarget.setAttribute('aria-pressed', String(novncScale));
     if (runtime.novncRFB) {
       try { runtime.novncRFB.scaleViewport = novncScale; } catch {}
     }
@@ -1186,6 +1211,7 @@ function bindVncEvents() {
   document.getElementById('btn-novnc-clip')?.addEventListener('click', () => openNoVNCClipboardModal());
   document.getElementById('btn-novnc-reconn')?.addEventListener('click', () => mountAndConnectRFB(true));
   document.getElementById('btn-novnc-full')?.addEventListener('click', toggleVncStageFullscreen);
+  document.getElementById('btn-novnc-compact-full')?.addEventListener('click', toggleVncStageFullscreen);
   document.getElementById('btn-vnc-full')?.addEventListener('click', toggleVncStageFullscreen);
   document.getElementById('btn-vnc-popout')?.addEventListener('click', () => {
     if (!state.vncActive?.url) return;
@@ -1194,20 +1220,17 @@ function bindVncEvents() {
     try { win.opener = null; } catch {}
   });
   document.getElementById('btn-novnc-popout')?.addEventListener('click', openStandaloneVnc);
-  const openVncKeyboardNow = (toggle = false) => {
+  const openVncKeyboardNow = () => {
     const tray = document.getElementById('novnc-keys');
-    const btn = document.getElementById('btn-novnc-keys');
-    if (toggle && novncShowKeys && document.activeElement === document.getElementById('novnc-type-input')) {
+    if (novncShowKeys && document.activeElement === document.getElementById('novnc-type-input')) {
       novncShowKeys = false;
       if (tray) tray.hidden = true;
-      btn?.classList.remove('btn-primary');
       novncKbdCtrl?.blur();
       novncTouchpad?.syncCursor();
       return;
     }
     novncShowKeys = true;
     if (tray) tray.hidden = false;
-    btn?.classList.add('btn-primary');
     // Synchronous focus inside user tap opens Android soft keyboard on first touch.
     novncKbdCtrl?.focus();
     novncTouchpad?.syncCursor();
@@ -1226,8 +1249,29 @@ function bindVncEvents() {
     if (!novncMouseMode) setVncMouseMode(true);
     novncTouchpad?.rightClick();
   });
-  document.getElementById('btn-novnc-fab-kbd')?.addEventListener('click', () => openVncKeyboardNow(true));
-  document.getElementById('btn-novnc-keys')?.addEventListener('click', () => openVncKeyboardNow(true));
+  document.getElementById('btn-novnc-fab-kbd')?.addEventListener('click', openVncKeyboardNow);
+  const vncTrigger = document.getElementById('btn-novnc-fab-menu');
+  const vncMenuStage = vncTrigger?.closest('.novnc-stage');
+  const vncControls = document.getElementById('novnc-controls');
+  vncTrigger?.addEventListener('click', () => {
+    const open = vncTrigger.getAttribute('aria-expanded') === 'true';
+    setVncMenuOpen(vncMenuStage, !open, open);
+  });
+  vncMenuStage?.querySelector('.novnc-menu-shield')?.addEventListener('click', () => setVncMenuOpen(vncMenuStage, false, true));
+  vncMenuStage?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !vncMenuStage.classList.contains('vnc-menu-open')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setVncMenuOpen(vncMenuStage, false, true);
+  });
+  vncMenuStage?.addEventListener('focusin', (e) => {
+    if (!vncMenuStage.classList.contains('vnc-menu-open')) return;
+    if (!vncControls.contains(e.target) && !vncTrigger.contains(e.target)) setVncMenuOpen(vncMenuStage, false);
+  });
+  // Close before dispatching an action, so a dialog can take focus or the keyboard can open on the same tap.
+  vncControls?.addEventListener('click', (e) => {
+    if (e.target.closest('button') && vncMenuStage?.classList.contains('vnc-menu-open')) setVncMenuOpen(vncMenuStage, false, true);
+  }, { capture: true });
   document.querySelectorAll('#novnc-keys [data-novnc-key]').forEach((b) => b.addEventListener('click', () => {
     novncSendKey(Number(b.dataset.novncKs) || 0, b.dataset.novncKey || '');
     if (novncShowKeys) novncKbdCtrl?.focus();
@@ -1248,7 +1292,9 @@ function bindVncEvents() {
   if (!vncGlobalKeysBound) {
     vncGlobalKeysBound = true;
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') setVncPseudoFull(document.getElementById('vnc-stage-el'), false);
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('#modal-root > *')) {
+        setVncPseudoFull(document.getElementById('vnc-stage-el'), false);
+      }
     });
   }
   document.getElementById('novnc-auth-form')?.addEventListener('submit', (e) => {
@@ -1293,6 +1339,35 @@ function bindVncEvents() {
 
 function bindTerminalEvents() {
   // Terminal events (Real xterm.js PTY toolbar)
+  const menu = document.getElementById('btn-term-menu');
+  const actions = document.getElementById('term-actions');
+  const shell = menu?.closest('.term-shell');
+  const menuOpen = () => menu?.getAttribute('aria-expanded') === 'true';
+  const closeMenu = (restoreFocus = false) => {
+    if (!menuOpen()) return;
+    menu.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) menu.focus({ preventScroll: true });
+  };
+  menu?.addEventListener('click', () => {
+    if (menuOpen()) return closeMenu(true);
+    menu.setAttribute('aria-expanded', 'true');
+    actions.querySelector('button')?.focus({ preventScroll: true });
+  });
+  shell?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !menuOpen()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenu(true);
+  });
+  shell?.addEventListener('pointerdown', (e) => {
+    if (!actions.contains(e.target) && !menu.contains(e.target)) closeMenu();
+  });
+  shell?.addEventListener('focusout', (e) => {
+    if (!actions.contains(e.relatedTarget) && !menu.contains(e.relatedTarget)) closeMenu();
+  });
+  actions?.addEventListener('click', (e) => {
+    if (e.target.closest('button:not(.term-font-ctrl button)')) closeMenu(true);
+  }, { capture: true });
   document.getElementById('btn-ssh-manage')?.addEventListener('click', () => openSSHHostsModal());
   document.getElementById('term-target')?.addEventListener('change', (e) => {
     state.termTarget = e.target.value;
@@ -1307,12 +1382,12 @@ function bindTerminalEvents() {
   };
   document.getElementById('btn-term-font-dec')?.addEventListener('click', () => {
     runtime.termFontSize = Math.max(10, runtime.termFontSize - 1);
-    applyTermFontSize();
+    applyTermFontSize(!menuOpen());
     persistTermFontSilent();
   });
   document.getElementById('btn-term-font-inc')?.addEventListener('click', () => {
     runtime.termFontSize = Math.min(24, runtime.termFontSize + 1);
-    applyTermFontSize();
+    applyTermFontSize(!menuOpen());
     persistTermFontSilent();
   });
   document.getElementById('btn-term-sigint')?.addEventListener('click', () => {
@@ -1332,4 +1407,4 @@ function bindTerminalEvents() {
   });
 }
 
-export { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openSSHHostsModal, openTerminalCtxMenu, renderTerminalWindow, renderVncWindow };
+export { bindTerminalEvents, bindVncEvents, connectTerminalWS, disconnectRFB, disconnectTerminalWS, disposeXterm, fitXterm, isRawVNCEntry, mountAndConnectRFB, mountXterm, openSSHHostsModal, openTerminalCtxMenu, renderTerminalWindow, renderVncWindow, vncStageIsFull };

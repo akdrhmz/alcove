@@ -1,10 +1,10 @@
-const CACHE_NAME = 'alcove-shell-v228';
+const CACHE_NAME = 'alcove-shell-v232';
 const SHELL = [
-  '/', '/app.css?v=pkg228', '/app.js?v=pkg228', '/desktop.js?v=pkg228', '/docker.js?v=pkg228',
-  '/files.js?v=pkg228', '/remote.js?v=pkg228', '/settings.js?v=pkg228', '/store.js?v=pkg228',
-  '/cloud.js?v=pkg228', '/state.js?v=pkg228', '/icons.js?v=pkg228', '/discovery.js?v=pkg228',
-  '/compose-check.js?v=pkg228', '/users.js?v=pkg228', '/maintenance.js?v=pkg228', '/i18n-extra.js?v=pkg228', '/localize.js?v=pkg228', '/avatar-utils.js?v=pkg228', '/stack-view.js?v=pkg228', '/security.js?v=pkg228', '/updates.js?v=pkg228', '/qr.js?v=pkg228', '/vnc-touch.js?v=pkg228',
-  '/terminal-standalone.html', '/terminal-standalone.js?v=pkg228', '/vnc-standalone.html', '/vnc-standalone.js?v=pkg228', '/alcove.svg',
+  '/', '/app.css?v=pkg232', '/app.js?v=pkg232', '/desktop.js?v=pkg232', '/docker.js?v=pkg232',
+  '/files.js?v=pkg232', '/remote.js?v=pkg232', '/settings.js?v=pkg232', '/store.js?v=pkg232',
+  '/cloud.js?v=pkg232', '/state.js?v=pkg232', '/icons.js?v=pkg232', '/discovery.js?v=pkg232',
+  '/compose-check.js?v=pkg232', '/users.js?v=pkg232', '/maintenance.js?v=pkg232', '/i18n-extra.js?v=pkg232', '/localize.js?v=pkg232', '/avatar-utils.js?v=pkg232', '/stack-view.js?v=pkg232', '/security.js?v=pkg232', '/updates.js?v=pkg232', '/qr.js?v=pkg232', '/vnc-touch.js?v=pkg232',
+  '/terminal-standalone.html', '/terminal-standalone.js?v=pkg232', '/vnc-standalone.html', '/vnc-standalone.js?v=pkg232', '/alcove.svg',
   '/alcove-180.png', '/alcove-192.png', '/alcove-512.png', '/alcove-maskable-192.png', '/alcove-maskable-512.png',
   '/favicon.ico', '/manifest.webmanifest?v=4',
   '/vendor/xterm/xterm.css', '/vendor/xterm/xterm.js', '/vendor/xterm/addon-fit.js',
