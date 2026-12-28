@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const Version = "0.1.64"
+const Version = "0.1.67"
 
 // Config holds runtime settings for Alcove.
 type Config struct {

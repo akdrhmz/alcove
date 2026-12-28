@@ -2,6 +2,25 @@
 
 Bu dosya public release kanalının değişiklik günlüğüdür. Geliştirme hattının ayrıntılı iç kaydı private depoda tutulur; sürüm yayımlanırken bu dosya depoya `CHANGELOG.md` olarak girer.
 
+## v0.1.67 — 28 Aralık 2026
+
+- **Tam ekran menüsü okunur:** Sağ kenardan açılan dikey panel koyu ve opak; yazılar 13 px ve yüksek kontrastlı.
+- **Yer:** Panel artık sağ kenara yapışık, tutamaç hizasında (dikey orta) açılıyor.
+
+<!-- alcove-panel-update: patch-compatible -->
+
+## v0.1.66 — 28 Aralık 2026
+
+- **Tam ekranda çubuk yok:** Masaüstünde tam ekrana geçince üst araç çubuğu gizlenir; sağ kenarda dikey ortada yarı gizli, 4 noktalı küçük bir tutamaç kalır (hover/odakla tam genişler).
+- **Tutamaç paneli:** Tıklayınca sağ üstte açılan panelde başlık, Bağlantılar, Tam ekrandan çık, Sığdır, Pano, Ctrl+Alt+Del, Ayrı Pencere, Yeniden bağlan ve Düzenle dikey listelenir; dış tıklama/Escape kapatır.
+- **Mobil aynı:** Dokunmatikteki ⋮ menüsü ve düzeni değişmedi.
+
+## v0.1.65 — 28 Aralık 2026
+
+- **Masaüstü VNC çubuğu sadeleşti:** Başlık ve bağlantı adresi tek satırda; adres daha okunur (13 px, ana metin rengi). Araç çubuğu 44 → 32 px.
+- **İkincil araçlar `⋯` menüsünde:** Pano, Ctrl+Alt+Del, Ayrı Pencere, Yeniden bağlan ve Düzenle sağdaki menüye taşındı; çubuk dar pencerede de alt satıra taşmıyor.
+- **Mobil düzen aynı:** Dokunmatikteki `⋯` menüsü ve düğmeler değişmedi.
+
 ## v0.1.64 — 28 Aralık 2026
 
 - **Mobil VNC klavye düğmesi düzeltildi:** Klavye paneli açıkken düğmeye tekrar dokununca panel kapanır; Android klavye açılıp kapanma döngüsü bitti.

@@ -1,6 +1,6 @@
-import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg233";
-import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg233";
-import { icon } from "/icons.js?v=pkg233";
+import { api, closeModal, loadCoreData, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg236";
+import { esc, isWinVisible, state, uiLocale } from "./state.js?v=pkg236";
+import { icon } from "/icons.js?v=pkg236";
 
 const SECTIONS = [
   ['alcove', 'Alcove', 'download'],

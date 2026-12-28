@@ -1,11 +1,11 @@
-import { api, closeModal, confirmDialog, loadCoreData, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg233";
-import { customSourceId, normalizeCustomStoreSources, normalizeCustomStoreURL, persistPrefs } from "./settings.js?v=pkg233";
-import { openStackModal } from "./docker.js?v=pkg233";
-import { openWin } from "./desktop.js?v=pkg233";
-import { formatPortList, inspectComposeDevices, inspectComposePorts } from "./compose-check.js?v=pkg233";
-import { $modalRoot, appURL, esc, failedIconURLs, fmtBytes, isWinVisible, loadedIconURLs, state, t, uiLocale } from "./state.js?v=pkg233";
-import { collectionMeta, collectionsFor, groupApps, guides, newestIndex, storeCandidates, storeMatcher } from "/discovery.js?v=pkg233";
-import { icon } from "/icons.js?v=pkg233";
+import { api, closeModal, confirmDialog, loadCoreData, pollJobsNow, render, showModal, startFastJobPoll, toast } from "./app.js?v=pkg236";
+import { customSourceId, normalizeCustomStoreSources, normalizeCustomStoreURL, persistPrefs } from "./settings.js?v=pkg236";
+import { openStackModal } from "./docker.js?v=pkg236";
+import { openWin } from "./desktop.js?v=pkg236";
+import { formatPortList, inspectComposeDevices, inspectComposePorts } from "./compose-check.js?v=pkg236";
+import { $modalRoot, appURL, esc, failedIconURLs, fmtBytes, isWinVisible, loadedIconURLs, state, t, uiLocale } from "./state.js?v=pkg236";
+import { collectionMeta, collectionsFor, groupApps, guides, newestIndex, storeCandidates, storeMatcher } from "/discovery.js?v=pkg236";
+import { icon } from "/icons.js?v=pkg236";
 
 const storeNames = { curated: 'Alcove', casaos: 'CasaOS', umbrel: 'Umbrel', runtipi: 'Runtipi' };
 

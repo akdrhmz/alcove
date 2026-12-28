@@ -1,9 +1,9 @@
-import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg233";
-import { openCtxMenu, openWin } from "./desktop.js?v=pkg233";
-import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg233";
-import { openInstallModal } from "./store.js?v=pkg233";
-import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg233";
-import { icon } from "/icons.js?v=pkg233";
+import { api, closeModal, copyText, loadCoreData, render, showModal, toast } from "./app.js?v=pkg236";
+import { openCtxMenu, openWin } from "./desktop.js?v=pkg236";
+import { appURL, esc, isWinVisible, runtime, state, t } from "./state.js?v=pkg236";
+import { openInstallModal } from "./store.js?v=pkg236";
+import { attachTouchpad, bindMobileKeyboardInput, isCoarsePointer, sendUnicodeText } from "./vnc-touch.js?v=pkg236";
+import { icon } from "/icons.js?v=pkg236";
 
 // Live interactive xterm.js PTY WebSocket session (persists across UI re-renders)
 
@@ -175,17 +175,20 @@ function renderVncWindow() {
               <button class="btn btn-sm" id="btn-vnc-back">← Bağlantılar</button>
               <div class="novnc-title-wrap">
                 <strong>${esc(state.vncActive.name)}</strong>
-                <span class="cell-sub mono novnc-url">${esc(state.vncActive.url)}</span>
+                <span class="mono novnc-url">${esc(state.vncActive.url)}</span>
               </div>
               <span class="${bm.cls}" id="novnc-status-badge" role="status"><span class="dot ${bm.dot}"></span> ${esc(bm.label)}</span>
             </div>
             <button type="button" class="btn btn-sm novnc-compact-full" id="btn-novnc-compact-full" aria-label="Tam ekran" title="Tam ekran">${icon('maximize', 18)}</button>
-            <div class="novnc-toolbar-group novnc-tb-actions" id="novnc-actions">
+            <div class="novnc-toolbar-group novnc-tb-primary" id="novnc-primary">
               <button class="btn btn-sm" id="btn-novnc-full"><span class="novnc-enter-full">${icon('maximize', 16)} Tam Ekran</span><span class="novnc-exit-full">${icon('minimize', 16)} Tam ekrandan çık</span></button>
               <button class="btn btn-sm ${novncScale ? 'btn-primary' : ''}" id="btn-novnc-scale" aria-pressed="${novncScale}" title="Ekranı pencereye sığdır">${icon('maximize', 16)} Sığdır</button>
               <button class="btn btn-sm ${novncMouseMode ? 'btn-primary' : ''}" id="btn-novnc-mouse" title="Fare (Touchpad) modu: 1 parmak imleç, dokun sol tık, 2 parmak sağ tık/kaydır">${novncMouseMode ? 'Fare Modu' : 'Dokunmatik'}</button>
+              <button type="button" class="btn btn-sm novnc-more-btn" id="btn-novnc-more" aria-label="Diğer araçlar" title="Diğer araçlar" aria-controls="novnc-actions" aria-expanded="false">${icon('ellipsis', 18)}</button>
+            </div>
+            <div class="novnc-toolbar-group novnc-tb-actions" id="novnc-actions">
               <button class="btn btn-sm" id="btn-novnc-clip" title="Uzak pano">${icon('copy', 13)} Pano</button>
-              <button class="btn btn-sm" id="btn-novnc-cad" title="Ctrl+Alt+Del gönder">Ctrl+Alt+Del</button>
+              <button class="btn btn-sm" id="btn-novnc-cad" title="Ctrl+Alt+Del gönder">${icon('keyboard', 13)} Ctrl+Alt+Del</button>
               ${state.vncActive.id && (editable || String(state.vncActive.id).startsWith('local-')) ? `<button class="btn btn-sm" id="btn-novnc-popout" title="Ayrı tarayıcı penceresinde aç">${icon('external', 13)} Ayrı Pencere</button>` : ''}
               <button class="btn btn-sm" id="btn-novnc-reconn">${icon('refresh', 13)} Yeniden bağlan</button>
               ${editable ? `<button class="btn btn-sm" id="btn-vnc-edit-active">${icon('edit', 13)} Düzenle</button>` : ''}
@@ -231,6 +234,7 @@ function renderVncWindow() {
               </form>
             </div>
           </div>
+          <button type="button" class="novnc-edge-handle" id="btn-novnc-handle" aria-label="Uzak masaüstü araçları" title="Araçlar" aria-controls="novnc-controls" aria-expanded="false"><span></span><span></span><span></span><span></span></button>
         </div>
       `;
     }
@@ -1058,11 +1062,12 @@ function vncStageIsFull() {
 
 function setVncMenuOpen(stage, open, restoreFocus = false) {
   if (!stage) return;
-  const trigger = stage.querySelector('#btn-novnc-fab-menu');
+  const triggers = stage.querySelectorAll('#btn-novnc-fab-menu, #btn-novnc-more, #btn-novnc-handle');
+  const trigger = stage.querySelector('#btn-novnc-fab-menu') || stage.querySelector('#btn-novnc-more') || stage.querySelector('#btn-novnc-handle');
   const panel = stage.querySelector('#novnc-controls');
   if (!trigger || !panel) return;
   stage.classList.toggle('vnc-menu-open', open);
-  trigger.setAttribute('aria-expanded', String(open));
+  triggers.forEach((t) => t.setAttribute('aria-expanded', String(open)));
   if (open) {
     stage.querySelector(vncStageIsFull() ? '#btn-vnc-back' : '#btn-novnc-scale')?.focus({ preventScroll: true });
   } else if (restoreFocus) trigger.focus({ preventScroll: true });
@@ -1251,13 +1256,17 @@ function bindVncEvents() {
   });
   document.getElementById('btn-novnc-fab-kbd')?.addEventListener('click', openVncKeyboardNow);
   const vncTrigger = document.getElementById('btn-novnc-fab-menu');
+  const vncTriggers = [vncTrigger, document.getElementById('btn-novnc-more'), document.getElementById('btn-novnc-handle')].filter(Boolean);
   const vncMenuStage = vncTrigger?.closest('.novnc-stage');
   const vncControls = document.getElementById('novnc-controls');
-  vncTrigger?.addEventListener('click', () => {
-    const open = vncTrigger.getAttribute('aria-expanded') === 'true';
+  vncTriggers.forEach((t) => t.addEventListener('click', () => {
+    const open = vncMenuStage?.classList.contains('vnc-menu-open');
     setVncMenuOpen(vncMenuStage, !open, open);
-  });
+  }));
   vncMenuStage?.querySelector('.novnc-menu-shield')?.addEventListener('click', () => setVncMenuOpen(vncMenuStage, false, true));
+  vncMenuStage?.querySelector('#novnc-wrap-el')?.addEventListener('pointerdown', () => {
+    if (vncMenuStage.classList.contains('vnc-menu-open')) setVncMenuOpen(vncMenuStage, false);
+  });
   vncMenuStage?.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !vncMenuStage.classList.contains('vnc-menu-open')) return;
     e.preventDefault();
@@ -1266,10 +1275,11 @@ function bindVncEvents() {
   });
   vncMenuStage?.addEventListener('focusin', (e) => {
     if (!vncMenuStage.classList.contains('vnc-menu-open')) return;
-    if (!vncControls.contains(e.target) && !vncTrigger.contains(e.target)) setVncMenuOpen(vncMenuStage, false);
+    if (!vncControls.contains(e.target) && !vncTriggers.some((t) => t.contains(e.target))) setVncMenuOpen(vncMenuStage, false);
   });
   // Close before dispatching an action, so a dialog can take focus or the keyboard can open on the same tap.
   vncControls?.addEventListener('click', (e) => {
+    if (e.target.closest('#btn-novnc-more')) return;
     if (e.target.closest('button') && vncMenuStage?.classList.contains('vnc-menu-open')) setVncMenuOpen(vncMenuStage, false, true);
   }, { capture: true });
   document.querySelectorAll('#novnc-keys [data-novnc-key]').forEach((b) => b.addEventListener('click', () => {

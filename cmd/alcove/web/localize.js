@@ -1,4 +1,4 @@
-import { EN_TEXT } from './i18n-extra.js?v=pkg233';
+import { EN_TEXT } from './i18n-extra.js?v=pkg236';
 
 // Human-checked overrides for short labels where a context-free translator is unreliable.
 const OVERRIDES = {
